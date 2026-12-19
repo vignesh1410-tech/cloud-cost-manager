@@ -1,0 +1,70 @@
+/** One cost line: a day (YYYY-MM-DD) or a month (YYYY-MM), for one project and one service. */
+export interface CostRow {
+  date: string;
+  project: string;
+  service: string;
+  /** Cost before credits and refunds, in USD. */
+  gross: number;
+  /** Cost after credits and refunds, in USD (what is actually paid). */
+  net: number;
+}
+
+export type ProviderStatus = "ok" | "not_connected" | "pending" | "error";
+
+export interface SetupInfo {
+  /** Secrets to set with `wrangler secret put`. */
+  secrets: string[];
+  /** Optional secrets or vars. */
+  optional?: string[];
+  /** One-line instruction for the connect state. */
+  hint: string;
+  /** Link to the provider docs. */
+  docs: string;
+}
+
+export interface ProviderSnapshot {
+  id: string;
+  name: string;
+  status: ProviderStatus;
+  message?: string;
+  fetchedAt: string;
+  currency: "USD";
+  /** Daily rows; the first day they cover is `dailyFrom`. */
+  daily: CostRow[];
+  dailyFrom?: string;
+  /** Optional monthly rows, for history older than the daily rows. */
+  monthly?: CostRow[];
+  /** Plain statements about what the numbers include and leave out. */
+  notes: string[];
+  setup: SetupInfo;
+  /** Provider-specific extras the UI may show (for example a subscription plan). */
+  extra?: Record<string, unknown>;
+}
+
+/** The data a provider returns; the store adds id, name, status and time. */
+export interface ProviderResult {
+  daily: CostRow[];
+  dailyFrom?: string;
+  monthly?: CostRow[];
+  notes?: string[];
+  extra?: Record<string, unknown>;
+}
+
+export interface Provider {
+  id: string;
+  name: string;
+  /** "aws" runs on the AWS cron only (paid API); "frequent" runs on every cron. */
+  schedule: "aws" | "frequent";
+  setup: SetupInfo;
+  /** Static notes, shown even before the provider is connected. */
+  notes: string[];
+  isConfigured(env: Env): boolean;
+  fetchCosts(env: Env, ctx: FetchContext): Promise<ProviderResult>;
+}
+
+export interface FetchContext {
+  /** Current time. */
+  now: Date;
+  /** Maps a raw project key (tag value, workspace name, API key name) to a display name. */
+  project(raw: string | null | undefined): string;
+}

@@ -1,0 +1,41 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cloud-cost-manager",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+
+  // The Worker runs before every asset, so nothing is served without a session.
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "not_found_handling": "none"
+  },
+
+  // Cached provider snapshots. No cost data lives in the repo.
+  "kv_namespaces": [{ "binding": "CACHE", "id": "833d462b8ebd46789fc8cc16bca1e64a" }],
+
+  "triggers": {
+    // Free APIs (Claude, Gemini, ElevenLabs): every 3 hours.
+    // AWS Cost Explorer ($0.01 per request): twice a day.
+    "crons": ["0 */3 * * *", "30 5,17 * * *"]
+  },
+
+  // Non-secret settings. Secrets are set with `wrangler secret put` (see README).
+  "vars": {
+    "AWS_CRON": "30 5,17 * * *",
+    "AWS_PROJECT_TAG": "Project",
+    "AWS_DAILY_DAYS": "92",
+    "HISTORY_DAYS": "365"
+  },
+
+  "workers_dev": true,
+  "preview_urls": false,
+
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "traces": { "enabled": true }
+  }
+}
