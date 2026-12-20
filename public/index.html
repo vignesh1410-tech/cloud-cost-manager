@@ -9,6 +9,7 @@
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <script src="/theme.js"></script>
     <link rel="stylesheet" href="/styles.css" />
+    <script src="/history.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -19,6 +20,8 @@
           <p class="brand"><span class="brand-mark" aria-hidden="true"></span>Cloud Cost Manager</p>
           <nav class="tabs" aria-label="Pages">
             <a href="/" aria-current="page">Dashboard</a>
+            <a href="/projects">Projects</a>
+            <a href="/guide">Guide</a>
             <a href="/settings">Settings</a>
           </nav>
         </div>
@@ -38,6 +41,7 @@
 
     <main id="main" class="wrap">
       <p class="status-line" id="status" role="status" aria-live="polite"></p>
+      <p class="split-line" id="split-line" hidden></p>
 
       <section class="summary" aria-labelledby="summary-title">
         <h1 id="summary-title" class="visually-hidden">Spending summary</h1>

@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Guide · Cloud Cost Manager</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script src="/theme.js"></script>
+    <link rel="stylesheet" href="/styles.css" />
+    <script src="/guide.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="topbar">
+      <div class="wrap topbar-inner">
+        <div class="topbar-left">
+          <p class="brand"><span class="brand-mark" aria-hidden="true"></span>Cloud Cost Manager</p>
+          <nav class="tabs" aria-label="Pages">
+            <a href="/">Dashboard</a>
+            <a href="/projects">Projects</a>
+            <a href="/guide" aria-current="page">Guide</a>
+            <a href="/settings">Settings</a>
+          </nav>
+        </div>
+        <div class="topbar-controls">
+          <button type="button" class="btn btn-quiet" id="theme" aria-label="Colour theme: system">System</button>
+          <form method="post" action="/logout" id="logout" hidden>
+            <button type="submit" class="btn btn-quiet">Sign out</button>
+          </form>
+        </div>
+      </div>
+    </header>
+
+    <main id="main" class="wrap settings guide">
+      <div class="settings-head">
+        <div>
+          <h1>Guide</h1>
+          <p class="muted">How the dashboard gets its numbers, what stays private, and how to connect each provider.</p>
+        </div>
+      </div>
+      <nav class="toc" aria-label="On this page">
+        <a href="#how">How it works</a>
+        <a href="#privacy">Privacy</a>
+        <a href="#providers">Connect a provider</a>
+        <a href="#ai">Ask an AI assistant</a>
+        <a href="#history">History in this browser</a>
+      </nav>
+
+      <section class="guide-sec" id="how" aria-labelledby="how-title">
+        <h2 id="how-title">How it works</h2>
+        <p>
+          This dashboard is one Cloudflare Worker in your own Cloudflare account. Every 10 minutes it asks one provider
+          that is due for its latest costs, using a read-only or billing-only key you stored as a Worker secret, and
+          keeps the answer in your Workers KV. Most providers are asked every 3 hours, AWS and Azure every 12 hours.
+          Opening a page reads that stored copy and never calls a provider.
+        </p>
+        <p>
+          Costs are grouped by project. Each provider has its own idea of a project (a tag on AWS and Azure, a workspace
+          on Claude, a project on OpenAI); the names are matched across providers, and PROJECT_ALIASES joins names that
+          differ. Costs with no project show as Unassigned; Settings › Shared costs can split them across projects.
+        </p>
+      </section>
+
+      <section class="guide-sec" id="privacy" aria-labelledby="privacy-title">
+        <h2 id="privacy-title">Privacy</h2>
+        <ul class="facts">
+          <li>
+            <strong>Keys</strong> are Worker secrets in your Cloudflare account. No page shows them or accepts them;
+            Settings shows only whether each one is set.
+          </li>
+          <li>
+            <strong>Cost data</strong> lives in your Workers KV and, if history is on, in this browser's local storage.
+            It is not in the code repository.
+          </li>
+          <li>
+            <strong>Outgoing calls</strong> go only from your Worker to the providers you connect, to read billing data.
+          </li>
+          <li>
+            <strong>The pages</strong> load nothing from other sites: no analytics, trackers, fonts, scripts or images
+            from elsewhere. The Content Security Policy blocks any request to another site, and links to provider docs
+            send no referrer.
+          </li>
+          <li><strong>Sign-in</strong> protects every page and API. Search engines are told not to index the site.</li>
+          <li>
+            <strong>AI assistants</strong> can read costs only if you turn on the AI connection (below). Whatever the
+            assistant reads is processed by that assistant's provider.
+          </li>
+        </ul>
+      </section>
+
+      <section class="guide-sec" id="providers" aria-labelledby="providers-title">
+        <h2 id="providers-title">Connect a provider</h2>
+        <p class="muted">
+          Keys are stored with Wrangler from the project folder on your computer, never through this site. A provider
+          shows on the dashboard as soon as its keys are set and its first refresh is done (within 10 minutes).
+        </p>
+        <p class="status-line" id="status" role="status" aria-live="polite"></p>
+        <div id="guide-providers"></div>
+      </section>
+
+      <section class="guide-sec" id="ai" aria-labelledby="ai-title">
+        <h2 id="ai-title">Ask an AI assistant</h2>
+        <p>
+          The Worker has a read-only MCP server at <code id="mcp-url">/mcp</code>. An assistant that supports MCP, such
+          as Claude Code, can then answer questions like "What did Penalty Pro cost last month, by provider?" It can
+          list providers, read the month-to-date summary and read costs for any date range. It cannot change settings,
+          call providers or see keys. Shared-cost split rules are not applied there.
+        </p>
+        <p id="mcp-state" class="mcp-state"></p>
+        <ol class="steps">
+          <li>Make a long random token on your computer, for example with <code>openssl rand -hex 32</code>.</li>
+          <li>Store it: <code>npx wrangler secret put MCP_TOKEN</code>. Without this secret the MCP server is off.</li>
+          <li>
+            Add the server to your assistant. For Claude Code:
+            <pre id="mcp-cmd"></pre>
+          </li>
+          <li>
+            Ask a question. To turn the connection off, delete the secret:
+            <code>npx wrangler secret delete MCP_TOKEN</code>.
+          </li>
+        </ol>
+        <p class="muted">
+          Eight wrong tokens from one address block that address for 15 minutes. Keep the token out of shared files:
+          anyone with it can read your costs.
+        </p>
+      </section>
+
+      <section class="guide-sec" id="history" aria-labelledby="history-title">
+        <h2 id="history-title">History in this browser</h2>
+        <p>
+          Some providers return only recent data: OpenRouter keeps 30 days, Cloudflare the current billing period, AWS
+          daily data 92 days. Each time the dashboard loads, this browser stores what it received in its own local
+          storage and fills in older days on later visits. History is per browser and per device; it is never sent to
+          the Worker or anywhere else. Turn it off, download it or delete it in
+          <a href="/settings#history">Settings › History in this browser</a>.
+        </p>
+      </section>
+    </main>
+  </body>
+</html>

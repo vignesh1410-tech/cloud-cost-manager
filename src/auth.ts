@@ -93,6 +93,13 @@ export async function checkPassword(env: Env, candidate: string): Promise<boolea
   return safeEqual(env.SESSION_SECRET!, candidate, env.DASHBOARD_PASSWORD!);
 }
 
+/** Checks an MCP bearer token against the MCP_TOKEN secret in constant time. */
+export async function checkMcpToken(env: Env, candidate: string): Promise<boolean> {
+  const token = (env as unknown as { MCP_TOKEN?: string }).MCP_TOKEN;
+  if (!token || candidate.length === 0 || candidate.length > 512) return false;
+  return safeEqual(token, candidate, token);
+}
+
 /** Simple KV counter per client IP. Returns false when the IP is over the limit. */
 export async function allowLoginAttempt(env: Env, request: Request): Promise<boolean> {
   const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";

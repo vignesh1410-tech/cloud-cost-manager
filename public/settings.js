@@ -3,7 +3,7 @@
 
 (function () {
   const $ = (sel) => document.querySelector(sel);
-  const state = { data: null, filter: "all", open: new Set() };
+  const state = { data: null, filter: "all", open: new Set(), rules: [], projects: [], dirty: false };
 
   const CATEGORIES = [
     ["cloud", "Cloud"],
@@ -77,7 +77,7 @@
           <pre>${esc(cmds)}</pre>
           <p class="muted">Run in the project folder. ${meta.join(". ")}.</p>
           <ul class="notes">${p.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>
-          <p><a href="${esc(p.docs)}" target="_blank" rel="noopener noreferrer">Provider documentation</a></p>
+          <p><a href="/guide#p-${esc(p.id)}">Step-by-step guide</a> · <a href="${esc(p.docs)}" target="_blank" rel="noopener noreferrer">Provider documentation</a></p>
         </div>
       </details>
     </li>`;
@@ -142,6 +142,192 @@
     }
   }
 
+  // ---------- shared-cost rules ----------
+
+  function sharedStatus(msg, isError) {
+    const el = $("#shared-status");
+    el.textContent = msg || "";
+    el.classList.toggle("is-error", Boolean(isError));
+  }
+
+  function providerOptions(selected) {
+    const list = (state.data ? state.data.providers : []).filter((p) => p.configured);
+    const opts = [`<option value="*"${selected === "*" ? " selected" : ""}>every provider</option>`].concat(
+      list.map(
+        (p) => `<option value="${esc(p.id)}"${selected === p.id ? " selected" : ""}>${esc(p.name)} only</option>`,
+      ),
+    );
+    // Keep a rule's provider visible even if it is no longer connected.
+    if (selected !== "*" && !list.some((p) => p.id === selected)) {
+      opts.push(`<option value="${esc(selected)}" selected>${esc(selected)} only</option>`);
+    }
+    return opts.join("");
+  }
+
+  function renderRules() {
+    $("#project-names").innerHTML = state.projects.map((n) => `<option value="${esc(n)}"></option>`).join("");
+    if (!state.rules.length) {
+      $("#rules").innerHTML =
+        '<li class="rules-empty muted">No rules. Shared costs show as their own projects, for example Unassigned.</li>';
+      return;
+    }
+    $("#rules").innerHTML = state.rules
+      .map((r, i) => {
+        const n = i + 1;
+        const targets =
+          r.method === "fixed"
+            ? `<fieldset class="targets"><legend>Percent of the cost for each project</legend>
+                ${r.targets
+                  .map(
+                    (t, j) => `<div class="target">
+                      <label class="visually-hidden" for="t-${i}-${j}">Project ${j + 1} of rule ${n}</label>
+                      <input id="t-${i}-${j}" list="project-names" value="${esc(t.project)}" data-rule="${i}" data-target="${j}" data-field="project" placeholder="Project" autocomplete="off" />
+                      <label class="visually-hidden" for="p-${i}-${j}">Percent for project ${j + 1} of rule ${n}</label>
+                      <span class="pct"><input id="p-${i}-${j}" type="number" inputmode="decimal" min="0" max="100" step="any" value="${esc(t.pct)}" data-rule="${i}" data-target="${j}" data-field="pct" />%</span>
+                      <button type="button" class="btn btn-quiet" data-remove-target="${i}:${j}" aria-label="Remove project ${j + 1} from rule ${n}">Remove</button>
+                    </div>`,
+                  )
+                  .join("")}
+                <p class="target-foot"><button type="button" class="link-btn" data-add-target="${i}">Add a project</button><span class="muted" id="sum-${i}"></span></p>
+              </fieldset>`
+            : '<p class="muted rule-help">Each month is split in proportion to what each project cost at that provider (or across all providers, when that provider has no project costs that month).</p>';
+        return `<li class="rule">
+          <div class="rule-line">
+            <label for="src-${i}">Split</label>
+            <input id="src-${i}" list="project-names" value="${esc(r.source)}" data-rule="${i}" data-field="source" placeholder="Unassigned" autocomplete="off" />
+            <label for="prov-${i}">from</label>
+            <select id="prov-${i}" data-rule="${i}" data-field="provider">${providerOptions(r.provider)}</select>
+            <label for="meth-${i}">by</label>
+            <select id="meth-${i}" data-rule="${i}" data-field="method">
+              <option value="proportional"${r.method === "proportional" ? " selected" : ""}>each project's own spend</option>
+              <option value="fixed"${r.method === "fixed" ? " selected" : ""}>fixed percents</option>
+            </select>
+            <button type="button" class="btn btn-quiet rule-remove" data-remove-rule="${i}" aria-label="Remove rule ${n}">Remove rule</button>
+          </div>
+          ${targets}
+        </li>`;
+      })
+      .join("");
+    state.rules.forEach((_, i) => updateSum(i));
+  }
+
+  function updateSum(i) {
+    const r = state.rules[i];
+    const el = document.getElementById(`sum-${i}`);
+    if (!el || r.method !== "fixed") return;
+    const total = r.targets.reduce((t, x) => t + (Number(x.pct) || 0), 0);
+    el.textContent = `Total ${Math.round(total * 100) / 100}%${Math.abs(total - 100) > 0.01 ? " (must be 100%)" : ""}`;
+  }
+
+  function toPayload() {
+    return state.rules.map((r) => {
+      const out = { source: r.source.trim(), provider: r.provider, method: r.method };
+      if (r.method === "fixed") {
+        out.shares = {};
+        for (const t of r.targets) {
+          const name = t.project.trim();
+          if (name) out.shares[name] = (out.shares[name] || 0) + Number(t.pct);
+        }
+      }
+      return out;
+    });
+  }
+
+  function fromStored(rules) {
+    return rules.map((r) => ({
+      source: r.source,
+      provider: r.provider,
+      method: r.method,
+      targets:
+        r.method === "fixed"
+          ? Object.entries(r.shares || {}).map(([project, pct]) => ({ project, pct: String(pct) }))
+          : [
+              { project: "", pct: "50" },
+              { project: "", pct: "50" },
+            ],
+    }));
+  }
+
+  async function loadShared() {
+    try {
+      const res = await fetch("/api/data", { credentials: "same-origin" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const names = new Set();
+      for (const p of data.providers) {
+        for (const r of (p.daily || []).concat(p.monthly || [])) names.add(r.project);
+      }
+      state.projects = [...names].sort((a, b) => a.localeCompare(b));
+      state.rules = fromStored((data.allocation && data.allocation.rules) || []);
+      renderRules();
+    } catch (err) {
+      sharedStatus(`Could not load the rules (${err.message}).`, true);
+    }
+  }
+
+  async function saveRules(e) {
+    e.preventDefault();
+    const btn = $("#save-rules");
+    btn.disabled = true;
+    try {
+      const res = await fetch("/api/allocation", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-Requested-With": "ccm" },
+        body: JSON.stringify({ rules: toPayload() }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      state.rules = fromStored(body.rules);
+      state.dirty = false;
+      renderRules();
+      sharedStatus(
+        body.rules.length
+          ? `Saved ${body.rules.length} ${body.rules.length === 1 ? "rule" : "rules"}. The dashboard and Projects page now split these costs.`
+          : "Saved. No shared costs are split.",
+      );
+    } catch (err) {
+      sharedStatus(`Not saved: ${err.message}`, true);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function onRuleInput(e) {
+    const el = e.target;
+    if (!el.dataset || el.dataset.rule === undefined) return;
+    const r = state.rules[Number(el.dataset.rule)];
+    const field = el.dataset.field;
+    state.dirty = true;
+    if (el.dataset.target !== undefined) {
+      r.targets[Number(el.dataset.target)][field] = el.value;
+      updateSum(Number(el.dataset.rule));
+      return;
+    }
+    r[field] = el.value;
+    if (field === "method" && e.type === "change") {
+      renderRules();
+      document.getElementById(`meth-${el.dataset.rule}`).focus();
+    }
+  }
+
+  // ---------- history in this browser ----------
+
+  function renderHistory() {
+    const h = window.ccmHistory.info();
+    const btn = $("#history-toggle");
+    btn.setAttribute("aria-checked", String(h.enabled));
+    btn.querySelector(".switch-label").textContent = h.enabled ? "On" : "Off";
+    const size = h.bytes < 1024 ? `${h.bytes} bytes` : `${Math.round(h.bytes / 1024)} KB`;
+    $("#history-info").textContent = !h.enabled
+      ? "Off. Nothing is stored in this browser."
+      : h.providers.length
+        ? `${size} stored for ${h.providers.join(", ")}, from ${h.since}.`
+        : "On. Nothing stored yet; the dashboard saves data each time it loads.";
+    $("#history-export").disabled = !h.providers.length;
+    $("#history-clear").disabled = !h.providers.length;
+  }
+
   function applyThemeLabel() {
     const t = localStorage.getItem("ccm-theme") || "system";
     const label = { system: "System", light: "Light", dark: "Dark" }[t];
@@ -153,6 +339,32 @@
     document.addEventListener("click", (e) => {
       const t = e.target.closest("[data-toggle]");
       if (t) toggle(t.dataset.toggle, t);
+      const addRule = e.target.closest("#add-rule");
+      if (addRule) {
+        const source = state.projects.includes("Unassigned") ? "Unassigned" : "";
+        state.rules.push(fromStored([{ source, provider: "*", method: "proportional" }])[0]);
+        renderRules();
+        document.getElementById(`src-${state.rules.length - 1}`).focus();
+      }
+      const rr = e.target.closest("[data-remove-rule]");
+      if (rr) {
+        state.rules.splice(Number(rr.dataset.removeRule), 1);
+        renderRules();
+        $("#add-rule").focus();
+      }
+      const at = e.target.closest("[data-add-target]");
+      if (at) {
+        const i = Number(at.dataset.addTarget);
+        state.rules[i].targets.push({ project: "", pct: "" });
+        renderRules();
+        document.getElementById(`t-${i}-${state.rules[i].targets.length - 1}`).focus();
+      }
+      const rt = e.target.closest("[data-remove-target]");
+      if (rt) {
+        const [i, j] = rt.dataset.removeTarget.split(":").map(Number);
+        state.rules[i].targets.splice(j, 1);
+        renderRules();
+      }
       const f = e.target.closest("[data-filter]");
       if (f) {
         state.filter = f.dataset.filter;
@@ -183,8 +395,32 @@
       }
       applyThemeLabel();
     });
+    $("#history-toggle").addEventListener("click", () => {
+      const on = !window.ccmHistory.enabled();
+      if (!on && !confirm("Turn off history and delete the history stored in this browser?")) return;
+      window.ccmHistory.setEnabled(on);
+      renderHistory();
+    });
+    $("#history-export").addEventListener("click", () => window.ccmHistory.download());
+    $("#history-clear").addEventListener("click", () => {
+      if (
+        !confirm(
+          "Delete the cost history stored in this browser? Data the providers still return comes back on the next visit.",
+        )
+      )
+        return;
+      window.ccmHistory.clear();
+      renderHistory();
+    });
+    renderHistory();
+    $("#shared-form").addEventListener("input", onRuleInput);
+    $("#shared-form").addEventListener("change", onRuleInput);
+    $("#shared-form").addEventListener("submit", saveRules);
+    window.addEventListener("beforeunload", (e) => {
+      if (state.dirty) e.preventDefault();
+    });
     applyThemeLabel();
-    load();
+    load().then(loadShared);
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

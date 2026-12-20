@@ -1,11 +1,17 @@
-// Cloud Cost Manager dashboard. No framework, no build step.
-// Reads /api/data (cached snapshots) and renders the summary, provider cards, chart and tables.
+// Cloud Cost Manager dashboard and projects pages. No framework, no build step.
+// Reads /api/data (cached snapshots) and renders the summary, cards, chart and tables.
+// <body data-page="projects"> switches the cards and chart from providers to projects.
 "use strict";
 
 (function () {
   const $ = (sel) => document.querySelector(sel);
+  const PAGE = document.body.dataset.page || "dashboard";
+  const SPLIT_KEY = "ccm-split";
   const state = {
     data: null,
+    /** Providers exactly as stored; state.data.providers may have shared costs split. */
+    raw: null,
+    split: localStorage.getItem(SPLIT_KEY) !== "off",
     basis: "gross",
     range: "30d",
     customFrom: null,
@@ -97,6 +103,31 @@
     const slot = slotOf.get(id);
     return slot ? `var(--s${slot})` : "var(--s-other)";
   };
+
+  // Projects get their own slots, by total spend over all stored history (before credits). That order
+  // does not change with the date range, the basis or the split, so a project keeps its colour.
+  // Unassigned is always gray: it is the absence of a project, not a project.
+  let projectSlotOf = new Map();
+  function assignProjectSlots() {
+    const totals = new Map();
+    for (const p of applyAllocation(state.raw)) {
+      if (!hasData(p)) continue;
+      const rows = p.monthly && p.monthly.length ? p.monthly : p.daily;
+      for (const r of rows) totals.set(r.project, (totals.get(r.project) || 0) + Math.max(0, r.gross));
+    }
+    projectSlotOf = new Map();
+    let n = 0;
+    [...totals]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .forEach(([name]) => {
+        if (name === "Unassigned") projectSlotOf.set(name, 0);
+        else projectSlotOf.set(name, n < MAX_SLOTS ? ++n : 0);
+      });
+  }
+  const projectVar = (name) => {
+    const slot = projectSlotOf.get(name);
+    return slot ? `var(--s${slot})` : "var(--s-other)";
+  };
   const val = (r) => (state.basis === "net" ? r.net : r.gross);
   const hasData = (p) =>
     (p.status === "ok" || p.status === "error") && (p.daily.length > 0 || (p.monthly || []).length > 0);
@@ -146,6 +177,108 @@
     if (day <= 1 && daily.length) return null;
     const fromDaily = day > 1 ? (sum(daily.filter((r) => r.date < today)) / (day - 1)) * days : 0;
     return fromDaily + (monthly / day) * days;
+  }
+
+  // ---------- shared-cost split ----------
+
+  const rules = () => (state.data && state.data.allocation && state.data.allocation.rules) || [];
+
+  /** The rule for one provider and project: a provider's own rule wins over an all-providers rule. */
+  function ruleFor(providerId, project) {
+    const key = project.toLowerCase();
+    let any = null;
+    for (const r of rules()) {
+      if (r.source.toLowerCase() !== key) continue;
+      if (r.provider === providerId) return r;
+      if (r.provider === "*") any = r;
+    }
+    return any;
+  }
+
+  /** Spend per month and project, leaving out projects that are themselves split. */
+  function weightsOf(rows, sources) {
+    const w = new Map();
+    for (const r of rows) {
+      if (sources.has(r.project.toLowerCase())) continue;
+      const m = r.date.slice(0, 7);
+      if (!w.has(m)) w.set(m, new Map());
+      const pm = w.get(m);
+      pm.set(r.project, (pm.get(r.project) || 0) + Math.max(0, r.gross));
+    }
+    return w;
+  }
+  function fractions(map) {
+    if (!map) return null;
+    const total = [...map.values()].reduce((a, b) => a + b, 0);
+    if (total <= 0) return null;
+    return [...map].filter(([, v]) => v > 0).map(([k, v]) => [k, v / total]);
+  }
+
+  /**
+   * Applies the shared-cost rules. "fixed" splits by the stored percents. "proportional" splits each
+   * month in proportion to that month's own spend per project at the same provider, or across all
+   * providers when that provider has no project spend that month. A row no rule can split stays as is.
+   * Split rows keep their service, labelled with the project they came from.
+   */
+  function applyAllocation(providers) {
+    if (!rules().length) return providers;
+    const sources = new Set(rules().map((r) => r.source.toLowerCase()));
+    const global = weightsOf(
+      providers.filter(hasData).flatMap((p) => (p.monthly && p.monthly.length ? p.monthly : p.daily)),
+      sources,
+    );
+    return providers.map((p) => {
+      if (!hasData(p)) return p;
+      const split = (rows) => {
+        if (!rows || !rows.length) return rows;
+        const local = weightsOf(rows, sources);
+        const out = [];
+        for (const r of rows) {
+          const rule = ruleFor(p.id, r.project);
+          let parts = null;
+          if (rule && rule.method === "fixed") parts = Object.entries(rule.shares).map(([k, v]) => [k, v / 100]);
+          else if (rule) {
+            const m = r.date.slice(0, 7);
+            parts = fractions(local.get(m)) || fractions(global.get(m));
+          }
+          if (!parts) {
+            out.push(r);
+            continue;
+          }
+          for (const [project, f] of parts) {
+            out.push({
+              ...r,
+              project,
+              service: `${r.service} (from ${r.project})`,
+              gross: r.gross * f,
+              net: r.net * f,
+            });
+          }
+        }
+        return out;
+      };
+      return { ...p, daily: split(p.daily), monthly: split(p.monthly) };
+    });
+  }
+
+  function derive() {
+    const providers = state.split ? applyAllocation(state.raw) : state.raw;
+    state.data = { ...state.data, providers };
+  }
+
+  function renderSplitLine() {
+    const el = $("#split-line");
+    if (!el) return;
+    const n = rules().length;
+    el.hidden = n === 0;
+    if (!n) return;
+    const what = rules()
+      .map((r) => r.source)
+      .filter((v, i, a) => a.indexOf(v) === i)
+      .join(", ");
+    el.innerHTML = state.split
+      ? `<span>Shared costs are split across projects (${esc(what)}).</span> <button type="button" class="link-btn" data-split="off">Show them unsplit</button> <a href="/settings#shared">Edit rules</a>`
+      : `<span>Shared costs are shown as their own projects (${esc(what)}).</span> <button type="button" class="link-btn" data-split="on">Split them</button>`;
   }
 
   // ---------- summary ----------
@@ -293,7 +426,9 @@
           }
         }
         const notes = (p.notes || []).map((n) => `<li>${esc(n)}</li>`).join("");
-        const updated = p.status === "not_connected" ? "" : `Updated ${ago(p.fetchedAt)}. `;
+        const updated =
+          (p.status === "not_connected" ? "" : `Updated ${ago(p.fetchedAt)}. `) +
+          (p.fromHistory ? `Days before ${fmtDay(p.fromHistory.until)} come from this browser's history. ` : "");
         return `<article class="card" style="--series:${seriesVar(p.id)}" aria-labelledby="card-${esc(p.id)}">
           <div class="card-head"><span class="swatch" aria-hidden="true"></span><h3 id="card-${esc(p.id)}">${esc(p.name)}</h3>${badge(p)}</div>
           ${body}
@@ -312,7 +447,112 @@
       : "";
   }
 
+  // ---------- project cards (projects page) ----------
+
+  const TINTS = [100, 62, 40, 26, 16];
+  function tint(color, i) {
+    const pct = TINTS[Math.min(i, TINTS.length - 1)];
+    return pct === 100 ? color : `color-mix(in srgb, ${color} ${pct}%, var(--surface))`;
+  }
+
+  function renderProjectCards() {
+    const today = todayStr();
+    const mStart = monthStart(today);
+    const lastKey = addMonths(today, -1).slice(0, 7);
+    const providers = withData();
+    const projects = new Map();
+    const entry = (name) => {
+      if (!projects.has(name)) projects.set(name, { name, now: [], last: [] });
+      return projects.get(name);
+    };
+    for (const p of providers) {
+      for (const r of currentRows(p, mStart, today)) entry(r.project).now.push({ p, r });
+      for (const r of monthRows(p, lastKey)) entry(r.project).last.push({ p, r });
+    }
+    const list = [...projects.values()]
+      .map((x) => ({
+        ...x,
+        mtd: sum(x.now.map((e) => e.r)),
+        lastTotal: sum(x.last.map((e) => e.r)),
+        forecast: forecastOf(
+          x.now.map((e) => e.r),
+          today,
+        ),
+      }))
+      .filter((x) => Math.abs(x.mtd) >= 0.005 || Math.abs(x.lastTotal) >= 0.005)
+      .sort((a, b) => b.mtd - a.mtd || b.lastTotal - a.lastTotal);
+
+    if (!list.length) {
+      $("#project-cards").innerHTML = providers.length
+        ? '<p class="empty-note">No cost recorded this month or last month.</p>'
+        : '<p class="empty-note">Connect a provider in Settings to see costs per project.</p>';
+      return;
+    }
+    const lastName = fmtMonthLong(lastKey);
+    $("#project-cards").innerHTML = list
+      .map((x, pi) => {
+        const sub = [];
+        if (x.forecast != null) sub.push(`forecast ${money(x.forecast)}`);
+        sub.push(`${lastName} ${money(x.lastTotal)}`);
+        // Provider split for this month: one stacked bar, then one expandable row per provider.
+        const byProv = [...groupBy(x.now, "p")]
+          .map(([p, es]) => ({ p, rows: es.map((e) => e.r), total: sum(es.map((e) => e.r)) }))
+          .filter((y) => Math.abs(y.total) >= 0.005)
+          .sort((a, b) => b.total - a.total)
+          // Parts of one project: tints of the project's own colour, largest part darkest. Provider
+          // colours would clash with project colours, which come from the same palette.
+          .map((y, i) => ({ ...y, color: tint(projectVar(x.name), i) }));
+        const positive = byProv.reduce((t, y) => t + Math.max(0, y.total), 0);
+        const stack = positive
+          ? `<div class="split-bar" role="img" aria-label="${esc(
+              byProv.map((y) => `${y.p.name} ${Math.round((Math.max(0, y.total) / positive) * 100)}%`).join(", "),
+            )}">${byProv
+              .filter((y) => y.total > 0)
+              .map((y) => `<span style="flex-grow:${(y.total / positive).toFixed(4)};--series:${y.color}"></span>`)
+              .join("")}</div>`
+          : "";
+        const rows = byProv
+          .map((y, i) => {
+            const services = [...groupBy(y.rows, "service")]
+              .map(([name, srows]) => [name, sum(srows)])
+              .filter(([, v]) => Math.abs(v) >= 0.005)
+              .sort((a, b) => b[1] - a[1]);
+            const id = `psvc-${pi}-${i}`;
+            const share = positive ? Math.round((Math.max(0, y.total) / positive) * 100) : 0;
+            return `<li style="--series:${y.color}">
+              <button type="button" class="proj-row prov-row" aria-expanded="false" aria-controls="${id}">
+                ${CHEVRON}
+                <span class="proj-name"><span class="swatch" aria-hidden="true"></span>${esc(y.p.name)}</span>
+                <span class="proj-amount">${money(y.total)}<span class="share">${share}%</span></span>
+              </button>
+              <div class="services" id="${id}" hidden>
+                <table><tbody>${services
+                  .map(([name, v]) => `<tr><td>${esc(name)}</td><td>${money(v)}</td></tr>`)
+                  .join("")}</tbody></table>
+              </div>
+            </li>`;
+          })
+          .join("");
+        const hid = `proj-${pi}`;
+        return `<article class="card" style="--series:${projectVar(x.name)}" aria-labelledby="${hid}">
+          <div class="card-head"><span class="swatch" aria-hidden="true"></span><h3 id="${hid}">${esc(x.name)}</h3></div>
+          <div class="card-figure"><span class="card-amount">${money(x.mtd)}</span><span class="card-sub">${sub.join(" · ")}</span></div>
+          ${stack}
+          ${rows ? `<ul class="proj-list">${rows}</ul>` : '<p class="empty-note">No cost recorded this month.</p>'}
+        </article>`;
+      })
+      .join("");
+  }
+
   document.addEventListener("click", (e) => {
+    const sp = e.target.closest("[data-split]");
+    if (sp) {
+      state.split = sp.dataset.split === "on";
+      localStorage.setItem(SPLIT_KEY, state.split ? "on" : "off");
+      derive();
+      renderAll();
+      return;
+    }
     const btn = e.target.closest(".proj-row");
     if (!btn) return;
     const open = btn.getAttribute("aria-expanded") === "true";
@@ -386,19 +626,48 @@
           if (i !== undefined) values[i] += val(r);
         }
       }
-      return { id: p.id, name: p.name, values };
+      return { id: p.id, name: p.name, values, color: seriesVar(p.id) };
     });
-    // More than six series: fold the rest into one gray "Other" series.
-    const named = series.filter((s) => (slotOf.get(s.id) || 0) > 0);
-    const rest = series.filter((s) => !((slotOf.get(s.id) || 0) > 0));
+    return foldOther(keys, series, (s) => (slotOf.get(s.id) || 0) > 0, range.gran, "provider");
+  }
+
+  /** More than six series: fold the ones without a colour slot into one gray "Other" series. */
+  function foldOther(keys, series, hasSlot, gran, by) {
+    const named = series.filter(hasSlot);
+    const rest = series.filter((s) => !hasSlot(s));
     if (rest.length) {
       named.push({
         id: "other",
         name: rest.length === 1 ? rest[0].name : `Other (${rest.length})`,
         values: keys.map((_, i) => rest.reduce((t, s) => t + s.values[i], 0)),
+        color: "var(--s-other)",
       });
     }
-    return { keys, series: named, gran: range.gran };
+    return { keys, series: named, gran, by };
+  }
+
+  /** Matrix of values: series (projects, across every provider) × buckets. */
+  function projectMatrix(range) {
+    const keys = buckets(range);
+    const idx = new Map(keys.map((k, i) => [k, i]));
+    const byProject = new Map();
+    for (const p of chartProviders(range)) {
+      const rows = range.gran === "month" ? keys.flatMap((k) => monthRows(p, k)) : dailyIn(p, range.from, range.to);
+      for (const r of rows) {
+        const i = idx.get(range.gran === "month" ? r.date.slice(0, 7) : r.date);
+        if (i === undefined) continue;
+        if (!byProject.has(r.project)) byProject.set(r.project, new Array(keys.length).fill(0));
+        byProject.get(r.project)[i] += val(r);
+      }
+    }
+    const series = [...byProject]
+      .filter(([, values]) => values.some((v) => Math.abs(v) >= 0.005))
+      .map(([name, values]) => ({ id: name, name, values, color: projectVar(name) }))
+      // Fixed order (by slot, then name) so stacks keep their place as the range changes.
+      .sort(
+        (a, b) => (projectSlotOf.get(a.id) || 99) - (projectSlotOf.get(b.id) || 99) || a.name.localeCompare(b.name),
+      );
+    return foldOther(keys, series, (s) => (projectSlotOf.get(s.id) || 0) > 0, range.gran, "project");
   }
 
   function coverageNote(range) {
@@ -426,7 +695,7 @@
 
   function renderChart() {
     const range = currentRange();
-    const m = matrix(range);
+    const m = PAGE === "projects" ? projectMatrix(range) : matrix(range);
     state.chart = m;
     const el = $("#chart");
     const totals = m.keys.map((_, i) => m.series.reduce((t, s) => t + s.values[i], 0));
@@ -436,14 +705,13 @@
     $("#range-caption").textContent =
       `${range.label}, ${state.basis === "net" ? "after" : "before"} credits. ${coverageNote(range)} ${monthlyOnlyNote(range)}`.trim();
     $("#legend").innerHTML = m.series
-      .map(
-        (s) =>
-          `<li><span class="swatch" style="--series:${seriesVar(s.id)}" aria-hidden="true"></span>${esc(s.name)}</li>`,
-      )
+      .map((s) => `<li><span class="swatch" style="--series:${s.color}" aria-hidden="true"></span>${esc(s.name)}</li>`)
       .join("");
 
     if (!m.series.length) {
-      el.innerHTML = '<div class="chart-empty">Connect a provider to see costs over time.</div>';
+      el.innerHTML = `<div class="chart-empty">${
+        withData().length ? "No cost recorded in this range." : "Connect a provider to see costs over time."
+      }</div>`;
       $("#chart-table").innerHTML = "";
       return;
     }
@@ -498,14 +766,14 @@
         if (h < 1) h = 1;
         const yTop = bottom - (j > 0 ? GAP : 0) - h;
         paths += isTop
-          ? `<path d="${roundedTop(x, yTop, barW, h, 4)}" style="fill:${seriesVar(seg.s.id)}"/>`
-          : `<rect x="${x}" y="${yTop}" width="${barW}" height="${h}" style="fill:${seriesVar(seg.s.id)}"/>`;
+          ? `<path d="${roundedTop(x, yTop, barW, h, 4)}" style="fill:${seg.s.color}"/>`
+          : `<rect x="${x}" y="${yTop}" width="${barW}" height="${h}" style="fill:${seg.s.color}"/>`;
       });
       cols += `<g class="col" data-i="${i}">${paths}</g>`;
     });
 
     el.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" tabindex="0"
-        aria-label="Stacked columns: cost per ${m.gran} by provider, ${esc(range.label)}. Total ${esc(money(grand))}. Use the arrow keys to read each ${m.gran}.">
+        aria-label="Stacked columns: cost per ${m.gran} by ${m.by}, ${esc(range.label)}. Total ${esc(money(grand))}. Use the arrow keys to read each ${m.gran}.">
       <g class="grid axis">${grid}</g>
       <g class="axis">${xl}</g>
       <g>${cols}</g>
@@ -558,7 +826,7 @@
       m.series
         .map(
           (s) =>
-            `<p class="tt-row"><span class="swatch" style="--series:${seriesVar(s.id)}"></span><span>${esc(s.name)}</span><span>${money(s.values[i])}</span></p>`,
+            `<p class="tt-row"><span class="swatch" style="--series:${s.color}"></span><span>${esc(s.name)}</span><span>${money(s.values[i])}</span></p>`,
         )
         .join("") +
       `<p class="tt-row tt-total"><span>Total</span><span>${money(total)}</span></p>`;
@@ -668,10 +936,16 @@
 
   function renderAll() {
     if (!state.data) return;
+    renderSplitLine();
     renderSummary();
-    renderCards();
-    renderChart();
-    renderProjects();
+    if (PAGE === "projects") {
+      renderProjectCards();
+      renderChart();
+    } else {
+      renderCards();
+      renderChart();
+      renderProjects();
+    }
     syncRangeInputs();
     $("#logout").hidden = state.data.authMode !== "password";
   }
@@ -691,7 +965,12 @@
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       state.data = await res.json();
+      // Fills in days providers no longer return from this browser's own history (history.js).
+      state.raw = window.ccmHistory ? window.ccmHistory.merge(state.data.providers) : state.data.providers;
+      state.data.providers = state.raw;
       assignSlots();
+      assignProjectSlots();
+      derive();
       renderAll();
       const oldest = state.data.providers
         .filter((p) => p.status === "ok")
@@ -766,7 +1045,7 @@
       state.range = b.dataset.range;
       setPressed(e.currentTarget, "data-range", state.range);
       renderChart();
-      renderProjects();
+      if (PAGE !== "projects") renderProjects();
       syncRangeInputs();
     });
     const onCustom = () => {
@@ -778,7 +1057,7 @@
       state.customTo = to;
       setPressed($("#range-presets"), "data-range", "custom");
       renderChart();
-      renderProjects();
+      if (PAGE !== "projects") renderProjects();
     };
     $("#range-from").addEventListener("change", onCustom);
     $("#range-to").addEventListener("change", onCustom);

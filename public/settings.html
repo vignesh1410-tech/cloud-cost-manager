@@ -9,6 +9,7 @@
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <script src="/theme.js"></script>
     <link rel="stylesheet" href="/styles.css" />
+    <script src="/history.js" defer></script>
     <script src="/settings.js" defer></script>
   </head>
   <body>
@@ -19,6 +20,8 @@
           <p class="brand"><span class="brand-mark" aria-hidden="true"></span>Cloud Cost Manager</p>
           <nav class="tabs" aria-label="Pages">
             <a href="/">Dashboard</a>
+            <a href="/projects">Projects</a>
+            <a href="/guide">Guide</a>
             <a href="/settings" aria-current="page">Settings</a>
           </nav>
         </div>
@@ -48,6 +51,59 @@
       </div>
       <p class="status-line" id="status" role="status" aria-live="polite"></p>
       <div id="groups"></div>
+
+      <section class="shared" id="shared" aria-labelledby="shared-title">
+        <div class="settings-head">
+          <div>
+            <h2 id="shared-title">Shared costs</h2>
+            <p class="muted">
+              Split the cost of a shared project, such as Unassigned, across your other projects. Rules change only how
+              the dashboard and the Projects page show costs; the stored provider data stays as it is, and the pages can
+              show shared costs unsplit at any time.
+            </p>
+          </div>
+        </div>
+        <form id="shared-form" novalidate>
+          <ol class="rules" id="rules"></ol>
+          <datalist id="project-names"></datalist>
+          <div class="rules-actions">
+            <button type="button" class="btn btn-quiet" id="add-rule">Add a rule</button>
+            <button type="submit" class="btn btn-primary" id="save-rules">Save rules</button>
+          </div>
+          <p class="status-line" id="shared-status" role="status" aria-live="polite"></p>
+        </form>
+      </section>
+      <section class="shared" id="history" aria-labelledby="history-title">
+        <div class="settings-head">
+          <div>
+            <h2 id="history-title">History in this browser</h2>
+            <p class="muted">
+              Some providers return only recent data (OpenRouter keeps 30 days, Cloudflare the current billing period,
+              AWS daily data 92 days). This browser keeps what each visit receives, so older days stay on the dashboard.
+              It is stored only here, in this browser's local storage, and is never sent anywhere.
+            </p>
+          </div>
+        </div>
+        <div class="history-box">
+          <div class="prov-main">
+            <p id="history-info" class="history-info"></p>
+            <button
+              type="button"
+              class="switch"
+              role="switch"
+              aria-checked="true"
+              aria-label="Keep a cost history in this browser"
+              id="history-toggle"
+            >
+              <span class="switch-label" aria-hidden="true">On</span>
+            </button>
+          </div>
+          <div class="rules-actions history-actions">
+            <button type="button" class="btn btn-quiet" id="history-export">Download as JSON</button>
+            <button type="button" class="btn btn-quiet" id="history-clear">Delete history</button>
+          </div>
+        </div>
+      </section>
     </main>
   </body>
 </html>

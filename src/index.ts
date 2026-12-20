@@ -6,6 +6,9 @@ import {
   createSessionCookie,
   isAuthenticated,
 } from "./auth";
+import { readAllocation, validateRules, writeAllocation } from "./allocation";
+import { GUIDES } from "./guides";
+import { handleMcp } from "./mcp";
 import { loginPage, setupPage } from "./pages";
 import { PROVIDERS } from "./providers";
 import { isConfigured, isEnabled, readSettings, secretValue, setProviderEnabled } from "./settings";
@@ -117,10 +120,17 @@ async function settingsList(env: Env) {
         hint: p.setup.hint,
         docs: p.setup.docs,
         notes: p.notes,
+        guide: GUIDES[p.id],
       };
     }),
   );
-  return { providers, updatedAt: settings.updatedAt, authMode: authMode(env) };
+  return {
+    providers,
+    updatedAt: settings.updatedAt,
+    authMode: authMode(env),
+    // Whether the AI connection is on, never the token.
+    mcpEnabled: secretValue(env, "MCP_TOKEN") !== undefined,
+  };
 }
 
 async function handleSettingsUpdate(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -141,12 +151,31 @@ async function handleSettingsUpdate(request: Request, env: Env, ctx: ExecutionCo
   return json(await settingsList(env));
 }
 
+async function handleAllocationUpdate(request: Request, env: Env): Promise<Response> {
+  if (request.headers.get("X-Requested-With") !== "ccm") return json({ error: "Bad request" }, 400);
+  if (Number(request.headers.get("Content-Length") ?? "0") > 32_000) return json({ error: "Too large" }, 413);
+  let body: { rules?: unknown };
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: "Invalid JSON" }, 400);
+  }
+  const rules = validateRules(
+    body.rules,
+    PROVIDERS.map((p) => p.id),
+  );
+  if (typeof rules === "string") return json({ error: rules.charAt(0).toUpperCase() + rules.slice(1) + "." }, 400);
+  return json(await writeAllocation(env, rules));
+}
+
 export default {
   async fetch(request, env, ctx): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
 
     if (PUBLIC_ASSETS.has(path)) return withHeaders(await env.ASSETS.fetch(request));
+    // MCP has its own bearer token (MCP_TOKEN) and is off without it.
+    if (path === "/mcp") return withHeaders(await handleMcp(request, env));
 
     const mode = authMode(env);
     if (mode === "none") return html(setupPage(), 503);
@@ -165,11 +194,14 @@ export default {
     }
 
     if (path === "/api/data" && request.method === "GET") {
-      return json({ providers: await readAll(env), generatedAt: new Date().toISOString(), authMode: mode });
+      const [providers, allocation] = await Promise.all([readAll(env), readAllocation(env)]);
+      return json({ providers, allocation, generatedAt: new Date().toISOString(), authMode: mode });
     }
     if (path === "/api/refresh" && request.method === "POST") return handleRefresh(request, env);
     if (path === "/api/settings" && request.method === "GET") return json(await settingsList(env));
     if (path === "/api/settings" && request.method === "POST") return handleSettingsUpdate(request, env, ctx);
+    if (path === "/api/allocation" && request.method === "GET") return json(await readAllocation(env));
+    if (path === "/api/allocation" && request.method === "POST") return handleAllocationUpdate(request, env);
     if (path.startsWith("/api/")) return json({ error: "Not found" }, 404);
 
     const asset = await env.ASSETS.fetch(request);

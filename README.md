@@ -32,9 +32,18 @@ Supabase and Groq report usage units only, without money. Mistral reports cost o
 monthly. xAI and Fireworks AI have billing APIs whose amount fields could not be confirmed in their docs;
 they can be added once tested against a real account.
 
-The dashboard shows month-to-date spend, a run-rate forecast, a card per provider (projects, then
-services inside each project), a stacked chart over time with a date range picker, and a project-by-provider
-table. Every amount can be shown before or after credits.
+Pages, all behind the same sign-in:
+
+- **Dashboard** (`/`): month-to-date spend, a run-rate forecast, a card per provider (projects, then
+  services), a stacked chart over time with a date range picker, and a project-by-provider table.
+- **Projects** (`/projects`): a card per project with its month-to-date cost, forecast and last month, split
+  by provider and then by service, and a chart of cost over time by project.
+- **Guide** (`/guide`): how it works, what stays private, step-by-step connection guides with what each
+  provider's billing API costs, and how to connect an AI assistant.
+- **Settings** (`/settings`): switch providers on or off, see which secrets are set, edit shared-cost rules,
+  and manage the history kept in this browser.
+
+Every amount can be shown before or after credits.
 
 ## How it works
 
@@ -58,6 +67,13 @@ Browser ──► Worker fetch() ──► sign-in check ──► /api/data rea
   provider's secrets and whether each is set; it never shows or accepts a value.
 - Providers that bill by month (DigitalOcean, Linode) count in month-to-date, the cards and 12-month views;
   daily chart ranges leave them out and say so.
+- **Shared costs**: rules in Settings split one project's cost (for example Unassigned) across other projects,
+  by fixed percents or in proportion to each project's own spend that month. Rules are stored in KV and
+  applied in the browser; the stored provider data does not change, and the pages can show costs unsplit.
+- **History in this browser**: some providers return only recent data (OpenRouter 30 days, Cloudflare the
+  current billing period, AWS daily 92 days). Each page load stores what it received in the browser's
+  `localStorage` (up to about two years) and fills in older days on later visits. It never leaves the browser;
+  Settings can turn it off, download it as JSON or delete it.
 - A failed refresh keeps the last good data and shows the error on the card.
 
 ## Security
@@ -71,7 +87,9 @@ The repository is public. It holds no keys, account data or cost data.
 - With no sign-in method configured, every request gets a 503 page (fail closed).
 - AWS access uses a dedicated IAM user whose only permissions are `ce:Get*` and `ce:List*`.
 - Responses carry a strict Content Security Policy, `X-Frame-Options: DENY`, `no-store` caching and
-  `noindex`.
+  `noindex`. The pages load nothing from other sites (no analytics, fonts, scripts or images from elsewhere),
+  and `connect-src 'self'` stops any script from sending data to another site.
+- The only outgoing calls are from the Worker to the providers you connect.
 
 ### Sign-in
 
@@ -226,6 +244,24 @@ keys to a project, set the optional `PROJECT_ALIASES` secret to a JSON object:
 npx wrangler secret put PROJECT_ALIASES   # {"my-gcp-project-123": "Penalty Pro", "ri-prod": "Race Insight"}
 ```
 
+## AI assistants (MCP)
+
+The Worker serves a read-only MCP server at `/mcp` (Streamable HTTP, JSON responses, no sessions). It is
+off until you set a token:
+
+```sh
+openssl rand -hex 32                 # make a token
+npx wrangler secret put MCP_TOKEN    # paste it
+claude mcp add --transport http cost-manager https://<your-worker>.workers.dev/mcp \
+  --header "Authorization: Bearer <token>"
+```
+
+Tools: `list_providers`, `get_summary` (month to date, forecast, last month, by provider and project) and
+`get_costs` (any range up to 400 days, grouped by up to two of provider, project, service, day, month). They
+read the KV snapshots only: no provider calls, no settings changes, no keys. Shared-cost rules are not applied.
+Requests from a browser with another origin are refused, and eight wrong tokens from one address block it for
+15 minutes. What an assistant reads is processed by that assistant's provider. Delete the secret to turn it off.
+
 ## Deploys
 
 A push to `main` deploys through **Workers Builds** (Cloudflare's Git integration, set up once in the
@@ -252,7 +288,7 @@ and open `http://localhost:8787/__scheduled?cron=*/10+*+*+*+*` (needs provider s
    `setup.optional`. Keep one refresh under about 40 outgoing requests (Free plan limit: 50).
 2. Add it to `PROVIDERS` in `src/providers/index.ts`, in its category. Colours follow connected providers
    in that order (six categorical slots, then "Other").
-3. Document its secrets here.
+3. Add its steps, billing-API cost and data delay to `src/guides.ts`, and document its secrets here.
 
 ## Project layout
 
@@ -260,8 +296,12 @@ and open `http://localhost:8787/__scheduled?cron=*/10+*+*+*+*` (needs provider s
 src/index.ts             routes, sign-in check, cron handler
 src/auth.ts              Cloudflare Access JWT check and password sessions
 src/store.ts             KV snapshots, refresh schedule (dueProviders)
+src/allocation.ts        shared-cost rules (KV), validation
+src/guides.ts            connection steps and billing-API cost per provider (Guide page)
+src/mcp.ts               read-only MCP server at /mcp
 src/settings.ts          provider on/off switches (KV), secret checks
 src/providers/*.ts       one module per provider
-public/                  dashboard and settings page (HTML, CSS, JS; no build step)
+public/                  dashboard, projects, guide and settings pages (HTML, CSS, JS; no build step)
+public/history.js        history kept in the browser's localStorage
 wrangler.jsonc           Worker, KV, cron and asset config
 ```

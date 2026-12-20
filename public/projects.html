@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Projects · Cloud Cost Manager</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script src="/theme.js"></script>
+    <link rel="stylesheet" href="/styles.css" />
+    <script src="/history.js" defer></script>
+    <script src="/app.js" defer></script>
+  </head>
+  <body data-page="projects">
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="topbar">
+      <div class="wrap topbar-inner">
+        <div class="topbar-left">
+          <p class="brand"><span class="brand-mark" aria-hidden="true"></span>Cloud Cost Manager</p>
+          <nav class="tabs" aria-label="Pages">
+            <a href="/">Dashboard</a>
+            <a href="/projects" aria-current="page">Projects</a>
+            <a href="/guide">Guide</a>
+            <a href="/settings">Settings</a>
+          </nav>
+        </div>
+        <div class="topbar-controls">
+          <div class="segmented" role="group" aria-label="Amounts">
+            <button type="button" data-basis="gross" aria-pressed="true">Before credits</button>
+            <button type="button" data-basis="net" aria-pressed="false">After credits</button>
+          </div>
+          <button type="button" class="btn btn-quiet" id="refresh">Refresh</button>
+          <button type="button" class="btn btn-quiet" id="theme" aria-label="Colour theme: system">System</button>
+          <form method="post" action="/logout" id="logout" hidden>
+            <button type="submit" class="btn btn-quiet">Sign out</button>
+          </form>
+        </div>
+      </div>
+    </header>
+
+    <main id="main" class="wrap">
+      <p class="status-line" id="status" role="status" aria-live="polite"></p>
+      <p class="split-line" id="split-line" hidden></p>
+
+      <section class="summary" aria-labelledby="summary-title">
+        <h1 id="summary-title" class="visually-hidden">Spending summary</h1>
+        <div class="hero">
+          <p class="label" id="mtd-label">Spend this month</p>
+          <p class="hero-value" id="mtd-value">–</p>
+          <p class="hero-sub" id="mtd-sub"></p>
+        </div>
+        <dl class="stats">
+          <div class="stat">
+            <dt id="forecast-label">Forecast for this month</dt>
+            <dd id="forecast-value">–</dd>
+            <p class="stat-note" id="forecast-note"></p>
+          </div>
+          <div class="stat">
+            <dt id="lastmonth-label">Last month</dt>
+            <dd id="lastmonth-value">–</dd>
+            <p class="stat-note" id="lastmonth-note"></p>
+          </div>
+          <div class="stat">
+            <dt>Top project this month</dt>
+            <dd id="topproject-value">–</dd>
+            <p class="stat-note" id="topproject-note"></p>
+          </div>
+        </dl>
+      </section>
+
+      <section class="block" aria-labelledby="projects-cards-title">
+        <div class="block-head">
+          <h2 id="projects-cards-title">Projects this month</h2>
+        </div>
+        <div class="cards" id="project-cards"></div>
+      </section>
+
+      <section class="block" aria-labelledby="trend-title">
+        <div class="block-head">
+          <h2 id="trend-title">Cost over time by project</h2>
+          <div class="range" role="group" aria-label="Date range">
+            <div class="segmented" id="range-presets">
+              <button type="button" data-range="mtd" aria-pressed="false">This month</button>
+              <button type="button" data-range="lastmonth" aria-pressed="false">Last month</button>
+              <button type="button" data-range="30d" aria-pressed="true">30 days</button>
+              <button type="button" data-range="90d" aria-pressed="false">90 days</button>
+              <button type="button" data-range="12m" aria-pressed="false">12 months</button>
+            </div>
+            <div class="range-custom">
+              <label for="range-from">From</label>
+              <input type="date" id="range-from" />
+              <label for="range-to">To</label>
+              <input type="date" id="range-to" />
+            </div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="chart-head">
+            <p class="chart-total"><span id="range-total">–</span> <span class="muted" id="range-caption"></span></p>
+            <ul class="legend" id="legend" aria-label="Projects"></ul>
+          </div>
+          <div class="chart" id="chart"></div>
+          <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+          <details class="table-view">
+            <summary>Show as table</summary>
+            <div class="table-scroll" id="chart-table"></div>
+          </details>
+        </div>
+      </section>
+
+      <footer class="page-foot">
+        <p class="muted" id="foot-note">
+          Amounts in US dollars unless a card says otherwise. Data is cached: most providers refresh every 3 hours, AWS
+          and Azure every 12 hours.
+        </p>
+      </footer>
+    </main>
+  </body>
+</html>
