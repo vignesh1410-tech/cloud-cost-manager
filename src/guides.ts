@@ -184,12 +184,13 @@ export const GUIDES: Record<string, Guide> = {
 /** Steps to register an OAuth app once, so "Sign in with <provider>" works instead of a key. */
 export const SIGNIN_STEPS: Record<OAuthGroup, string[]> = {
   github: [
-    "On GitHub, open Settings › Developer settings › GitHub Apps › New GitHub App (for an organization, create it under the organization's settings).",
-    "Name it, set the Homepage URL to this site, and add the callback URL shown below. Untick Webhook › Active.",
-    "Under Permissions › Account permissions, set Plan to Read-only. For an organization's billing, also set Organization permissions › Administration to Read-only. Nothing else.",
-    "Create the app, then generate a client secret on its page.",
-    "Run npx wrangler secret put GITHUB_OAUTH_CLIENT_ID (the Client ID, not the App ID), then npx wrangler secret put GITHUB_OAUTH_CLIENT_SECRET.",
-    "Press Sign in with GitHub in Settings. GitHub's sign-in lasts 6 months without use and renews itself while the dashboard refreshes.",
+    "Create the app where the bills are paid. For an organization, open the organization's Settings › Developer settings › GitHub Apps › New GitHub App; for a personal account, your own Settings › Developer settings › GitHub Apps.",
+    "Name it, set the Homepage URL to this site, and add the callback URL shown below. Keep Expire user authorization tokens ticked. Untick Webhook › Active.",
+    "Permissions: for an organization, Organization permissions › Administration: Read-only (you must be an organization owner); for a personal account, Account permissions › Plan: Read-only. Nothing else.",
+    "Where can this app be installed: Only on this account. Create it, then on its page click Install App and install it on that account.",
+    "Note the Client ID (it starts with Iv; not the App ID) and generate a client secret.",
+    "Run npx wrangler secret put GITHUB_OAUTH_CLIENT_ID, then npx wrangler secret put GITHUB_OAUTH_CLIENT_SECRET. For an organization, also npx wrangler secret put GITHUB_BILLING_ORG (the organization's login name).",
+    "Press Sign in with GitHub in Settings. The sign-in renews itself at each refresh and lasts 6 months without use.",
   ],
   azure: [
     "In the Microsoft Entra admin center, open App registrations › New registration. Supported account types: this directory only.",
