@@ -2,6 +2,7 @@
 
 A private dashboard that shows what each cloud and AI API provider costs, broken down per project.
 It runs as one Cloudflare Worker with static assets on a `*.workers.dev` address.
+Each person runs their own copy in their own Cloudflare account: see [Run your own copy](#run-your-own-copy).
 
 Supported providers (17). Each one is switched on or off on the **Settings** page and stays "Not connected"
 until its secrets are set.
@@ -115,17 +116,37 @@ Two modes. The Worker uses the first one that is configured.
    npx wrangler secret put SESSION_SECRET       # any long random string; changing it signs everyone out
    ```
 
-## Setup
+## Run your own copy
+
+This is self-hosted: each person runs their own copy in their own Cloudflare account. The repository
+holds only code. Your keys, cost data, password and MCP token live in your account (Worker secrets and
+Workers KV) and in your browser, never here and never with anyone else's copy. The Workers Free plan is
+enough.
 
 Requirements: Node 20+, a Cloudflare account, `npx wrangler login`.
 
-```sh
-npm install
-npx wrangler kv namespace create CACHE     # put the id in wrangler.jsonc
-npx wrangler deploy
-```
+1. Fork or clone this repository, then `npm install`.
+2. Create your own KV namespace and use its ID:
 
-Then set the sign-in secrets above and the secrets of each provider you use.
+   ```sh
+   npx wrangler kv namespace create CACHE
+   ```
+
+   Replace the `id` under `kv_namespaces` in `wrangler.jsonc` with the ID it prints. The ID in this
+   repository belongs to the original author's account and will not work in yours (it is not a secret).
+3. Deploy: `npx wrangler deploy`. Until a sign-in method is set, every page answers 503.
+4. Set the sign-in secrets (see Sign-in above):
+
+   ```sh
+   npx wrangler secret put DASHBOARD_PASSWORD
+   npx wrangler secret put SESSION_SECRET      # a long random string, e.g. openssl rand -hex 32
+   ```
+
+5. Set the secrets of each provider you use (see below, or the Guide page on your site).
+6. Optional: connect your fork to Workers Builds so a push to `main` deploys (see Deploys), and set
+   `MCP_TOKEN` to chat with your costs from an AI assistant (see AI assistants).
+
+The first refresh of each connected provider runs within 10 minutes.
 
 ### AWS
 
