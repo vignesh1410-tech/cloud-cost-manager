@@ -82,6 +82,11 @@
             from elsewhere. The Content Security Policy blocks any request to another site, and links to provider docs
             send no referrer.
           </li>
+          <li>
+            <strong>Provider sign-in</strong>, where you use it instead of a key, stores the provider's token in your
+            Workers KV, encrypted with a key derived from SESSION_SECRET. It asks only for read access, and Sign out in
+            Settings revokes it where the provider allows and deletes it.
+          </li>
           <li><strong>Sign-in</strong> protects every page and API. Search engines are told not to index the site.</li>
           <li>
             <strong>AI assistants</strong> can read costs only if you turn on the AI connection (below). Whatever the
@@ -94,7 +99,9 @@
         <h2 id="providers-title">Connect a provider</h2>
         <p class="muted">
           Keys are stored with Wrangler from the project folder on your computer, never through this site. A provider
-          shows on the dashboard as soon as its keys are set and its first refresh is done (within 10 minutes).
+          shows on the dashboard as soon as its keys are set and its first refresh is done (within 10 minutes). GitHub,
+          Azure, Google Cloud, DigitalOcean and Linode can use a sign-in with your account instead of a key: register an
+          app with the provider once, then press Sign in on the Settings page.
         </p>
         <p class="status-line" id="status" role="status" aria-live="polite"></p>
         <div id="guide-providers"></div>

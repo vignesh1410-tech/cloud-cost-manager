@@ -1,3 +1,4 @@
+import type { OAuthGroup } from "./oauth";
 /**
  * Step-by-step connection guides, shown on the Guide page. Kept apart from the provider modules
  * so the modules stay about fetching data. Each guide says what the billing API itself costs,
@@ -178,4 +179,46 @@ export const GUIDES: Record<string, Guide> = {
     checkCost: "No charge.",
     delay: "Within a day.",
   },
+};
+
+/** Steps to register an OAuth app once, so "Sign in with <provider>" works instead of a key. */
+export const SIGNIN_STEPS: Record<OAuthGroup, string[]> = {
+  github: [
+    "On GitHub, open Settings › Developer settings › GitHub Apps › New GitHub App (for an organization, create it under the organization's settings).",
+    "Name it, set the Homepage URL to this site, and add the callback URL shown below. Untick Webhook › Active.",
+    "Under Permissions › Account permissions, set Plan to Read-only. For an organization's billing, also set Organization permissions › Administration to Read-only. Nothing else.",
+    "Create the app, then generate a client secret on its page.",
+    "Run npx wrangler secret put GITHUB_OAUTH_CLIENT_ID (the Client ID, not the App ID), then npx wrangler secret put GITHUB_OAUTH_CLIENT_SECRET.",
+    "Press Sign in with GitHub in Settings. GitHub's sign-in lasts 6 months without use and renews itself while the dashboard refreshes.",
+  ],
+  azure: [
+    "In the Microsoft Entra admin center, open App registrations › New registration. Supported account types: this directory only.",
+    "Redirect URI: platform Web, with the callback URL shown below.",
+    "Under API permissions, add Azure Service Management › user_impersonation (delegated).",
+    "Under Certificates & secrets, add a client secret (it lasts at most 24 months; set a reminder).",
+    "Run npx wrangler secret put AZURE_OAUTH_CLIENT_ID (Application ID), AZURE_OAUTH_CLIENT_SECRET (the secret's value) and AZURE_TENANT_ID (Directory ID; the directory that holds the subscription).",
+    "Your own account needs Cost Management Reader (or Reader) on the subscription. Press Sign in with Microsoft in Settings; it uses the first enabled subscription unless AZURE_SUBSCRIPTION_ID is set.",
+    "The sign-in renews itself at each refresh and ends after 90 days without one, or if you revoke sessions in your Microsoft account.",
+  ],
+  google: [
+    "Turn on Cloud Billing export to BigQuery first (standard usage cost), as in the steps above.",
+    "In Google Cloud console, open Google Auth Platform and choose the Personal user type: only your own account can sign in, and the sign-in does not expire after 7 days.",
+    "Under Clients, create an OAuth client of type Web application, with the callback URL shown below as an authorized redirect URI.",
+    "Run npx wrangler secret put GOOGLE_OAUTH_CLIENT_ID, then npx wrangler secret put GOOGLE_OAUTH_CLIENT_SECRET.",
+    "Your account needs BigQuery Job User on the export's project and BigQuery Data Viewer on its dataset (owners have both).",
+    "Press Sign in with Google in Settings. It finds the billing export table itself, or uses GCP_BILLING_TABLE if set. One sign-in serves both Google Cloud and Gemini API.",
+  ],
+  digitalocean: [
+    "In the DigitalOcean control panel, open API › OAuth Applications › Register OAuth Application.",
+    "Use the callback URL shown below.",
+    "Run npx wrangler secret put DIGITALOCEAN_OAUTH_CLIENT_ID, then npx wrangler secret put DIGITALOCEAN_OAUTH_CLIENT_SECRET.",
+    "Press Sign in with DigitalOcean in Settings. It asks only for billing:read (balance, billing history and invoices).",
+  ],
+  linode: [
+    "In Cloud Manager, open your profile › OAuth Apps › Add an OAuth App. Leave Public unticked (public apps get no lasting sign-in).",
+    "Callback URL: the one shown below.",
+    "Run npx wrangler secret put LINODE_OAUTH_CLIENT_ID, then npx wrangler secret put LINODE_OAUTH_CLIENT_SECRET.",
+    "Press Sign in with Linode in Settings. It asks only for account:read_only; your user needs permission to list invoices.",
+    "To revoke it later, remove the app under Profile › Authorized Apps as well as pressing Sign out.",
+  ],
 };

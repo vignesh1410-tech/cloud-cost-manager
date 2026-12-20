@@ -272,6 +272,34 @@ keys to a project, set the optional `PROJECT_ALIASES` secret to a JSON object:
 npx wrangler secret put PROJECT_ALIASES   # {"my-gcp-project-123": "Penalty Pro", "ri-prod": "Race Insight"}
 ```
 
+## Sign in instead of a key
+
+GitHub, Azure, Google Cloud (and Gemini API, through the same export), DigitalOcean and Linode can be connected
+by signing in with the account instead of storing an API key. Register an OAuth app with the provider once, store
+its client ID and secret, then press **Sign in with …** in Settings. The Guide page lists the steps and the
+callback URL for each (`https://<your-worker>/oauth/callback/<provider>`).
+
+| Provider | App to register | Access asked for | Secrets |
+|---|---|---|---|
+| GitHub | GitHub App | Account permission Plan: read (Administration: read for an org) | `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET` |
+| Azure | Entra app registration (Web) | `user_impersonation` on Azure Service Management | `AZURE_OAUTH_CLIENT_ID`, `AZURE_OAUTH_CLIENT_SECRET`, `AZURE_TENANT_ID` |
+| Google | OAuth client (Web), Personal user type | `bigquery.readonly` | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` |
+| DigitalOcean | OAuth application | `billing:read` | `DIGITALOCEAN_OAUTH_CLIENT_ID`, `DIGITALOCEAN_OAUTH_CLIENT_SECRET` |
+| Linode | OAuth app (not public) | `account:read_only` | `LINODE_OAUTH_CLIENT_ID`, `LINODE_OAUTH_CLIENT_SECRET` |
+
+- The flow is the authorization code flow with PKCE. Only a signed-in owner can start it; the callback checks
+  a single-use state (10 minutes) and a nonce cookie from the same browser.
+- Tokens are stored in KV, encrypted with AES-GCM under a key derived from `SESSION_SECRET`. Changing
+  `SESSION_SECRET` makes them unreadable, so sign in again after rotating it. Settings shows only whether a
+  provider is signed in and an account label.
+- Access tokens are refreshed automatically. GitHub sign-ins last 6 months without use, Microsoft 90 days,
+  DigitalOcean and Linode as long as they are refreshed; Google's Personal user type does not expire after 7 days.
+- An API key, when set, is used instead of the sign-in. **Sign out** revokes the token at Google and DigitalOcean,
+  deletes it here, and deletes the costs read with it. Revoke GitHub, Microsoft and Linode sign-ins in the
+  provider's own settings too.
+- For Google, sign-in finds the billing export table by itself (or uses `GCP_BILLING_TABLE`). For Azure, it uses
+  the first enabled subscription (or `AZURE_SUBSCRIPTION_ID`).
+
 ## AI assistants (MCP)
 
 The Worker serves a read-only MCP server at `/mcp` (Streamable HTTP, JSON responses, no sessions). It is
@@ -327,6 +355,7 @@ src/store.ts             KV snapshots, refresh schedule (dueProviders)
 src/allocation.ts        shared-cost rules (KV), validation
 src/guides.ts            connection steps and billing-API cost per provider (Guide page)
 src/mcp.ts               read-only MCP server at /mcp
+src/oauth.ts             "Sign in with <provider>": OAuth flow, encrypted token storage, refresh
 src/settings.ts          provider on/off switches (KV), secret checks
 src/providers/*.ts       one module per provider
 public/                  dashboard, projects, guide and settings pages (HTML, CSS, JS; no build step)

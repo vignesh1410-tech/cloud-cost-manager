@@ -1,3 +1,5 @@
+import type { OAuthGroup } from "./oauth";
+
 /** One cost line: a day (YYYY-MM-DD) or a month (YYYY-MM), for one project and one service. */
 export interface CostRow {
   date: string;
@@ -73,6 +75,11 @@ export interface Provider {
   notes: string[];
   /** Defaults to: every secret in setup.secrets is set. */
   isConfigured?(env: Env): boolean;
+  /**
+   * Sign-in group for "Sign in with <provider>" (see ../oauth.ts). The provider uses the
+   * signed-in account when its API key secrets are not set.
+   */
+  oauth?: OAuthGroup;
   fetchCosts(env: Env, ctx: FetchContext): Promise<ProviderResult>;
 }
 

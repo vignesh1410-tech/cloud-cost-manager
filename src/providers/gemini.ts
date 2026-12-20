@@ -1,3 +1,4 @@
+import { oauthAccess } from "../oauth";
 import type { CostRow, Provider, ProviderResult } from "../types";
 import { addDays, fetchJson, intVar, isoDay, money, startOfUtcDay } from "../util";
 
@@ -92,8 +93,10 @@ interface GcpOptions {
 
 function gcpFetch(opts: GcpOptions): Provider["fetchCosts"] {
   return async (env, ctx): Promise<ProviderResult> => {
-    const sa = JSON.parse(env.GCP_SERVICE_ACCOUNT_JSON!) as ServiceAccount;
-    const table = env.GCP_BILLING_TABLE!.trim().replace(/`/g, "");
+    // A service account key wins; otherwise the signed-in Google account.
+    const sa = env.GCP_SERVICE_ACCOUNT_JSON ? (JSON.parse(env.GCP_SERVICE_ACCOUNT_JSON) as ServiceAccount) : null;
+    const signin = sa && env.GCP_BILLING_TABLE ? null : await oauthAccess(env, "google");
+    const table = (env.GCP_BILLING_TABLE ?? signin?.meta?.table ?? "").trim().replace(/`/g, "");
     if (!TABLE_RE.test(table)) throw new Error("GCP_BILLING_TABLE must look like project.dataset.table");
     const services = env.GEMINI_SERVICES || DEFAULT_GEMINI_SERVICES;
     const today = startOfUtcDay(ctx.now);
@@ -114,10 +117,14 @@ function gcpFetch(opts: GcpOptions): Provider["fetchCosts"] {
       GROUP BY day, project_id, project_label, sku
       HAVING gross != 0 OR net != 0`;
 
-    const token = await googleAccessToken(sa, "https://www.googleapis.com/auth/bigquery.readonly");
+    const token = signin
+      ? signin.accessToken
+      : await googleAccessToken(sa!, "https://www.googleapis.com/auth/bigquery.readonly");
+    // The query job runs in the service account's project, or with sign-in in the table's project.
+    const jobProject = sa && !signin ? sa.project_id : table.split(".")[0]!;
     const auth = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
     let res = await fetchJson<BqQueryResponse>(
-      `https://bigquery.googleapis.com/bigquery/v2/projects/${encodeURIComponent(sa.project_id)}/queries`,
+      `https://bigquery.googleapis.com/bigquery/v2/projects/${encodeURIComponent(jobProject)}/queries`,
       {
         method: "POST",
         headers: auth,
@@ -171,6 +178,7 @@ export const geminiProvider: Provider = {
   name: "Gemini API",
   category: "ai",
   schedule: "frequent",
+  oauth: "google",
   setup: {
     secrets: SETUP_SECRETS,
     optional: ["GEMINI_SERVICES"],
@@ -189,6 +197,7 @@ export const googleCloudProvider: Provider = {
   name: "Google Cloud",
   category: "cloud",
   schedule: "frequent",
+  oauth: "google",
   setup: {
     secrets: SETUP_SECRETS,
     optional: ["GEMINI_SERVICES"],

@@ -41,6 +41,24 @@
     return '<span class="badge badge-pending">Waiting for data</span>';
   }
 
+  /** "Sign in with ..." line for providers that accept account sign-in. */
+  function signin(p) {
+    const o = p.oauth;
+    if (!o) return "";
+    const others = state.data.providers.filter((x) => x.oauth && x.oauth.group === o.group && x.id !== p.id);
+    const also = others.length ? ` Also connects ${others.map((x) => esc(x.name)).join(", ")}.` : "";
+    if (o.connected) {
+      return `<p class="signin">Signed in${o.label ? ` as <strong>${esc(o.label)}</strong>` : ""} with ${esc(o.name)}${
+        p.via === "key" ? " (the API key is used while it is set)" : ""
+      }. <button type="button" class="link-btn" data-disconnect="${esc(o.group)}" data-name="${esc(o.name)}">Sign out</button></p>`;
+    }
+    if (o.available && p.via !== "key") {
+      return `<p class="signin"><a class="btn" href="/oauth/start/${esc(o.group)}">Sign in with ${esc(o.name)}</a>
+        <span class="muted">Read-only access to billing.${also}</span></p>`;
+    }
+    return "";
+  }
+
   function row(p) {
     const missing = p.secrets.filter((s) => s.required && !s.set);
     const chips = p.secrets
@@ -69,7 +87,8 @@
         </button>
       </div>
       ${p.message ? `<p class="alert">${esc(p.message)}</p>` : ""}
-      <ul class="secrets" aria-label="Secrets">${chips}</ul>
+      ${signin(p)}
+      ${p.via === "oauth" ? "" : `<ul class="secrets" aria-label="Secrets">${chips}</ul>`}
       <details${open} data-details="${esc(p.id)}">
         <summary>${p.configured ? "Details" : "How to connect"}</summary>
         <div class="prov-setup">
@@ -77,6 +96,11 @@
           <pre>${esc(cmds)}</pre>
           <p class="muted">Run in the project folder. ${meta.join(". ")}.</p>
           <ul class="notes">${p.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>
+          ${
+            p.oauth && !p.oauth.available
+              ? `<p>Or sign in with your ${esc(p.oauth.name)} account instead of a key: register an app once, as the guide shows.</p>`
+              : ""
+          }
           <p><a href="/guide#p-${esc(p.id)}">Step-by-step guide</a> · <a href="${esc(p.docs)}" target="_blank" rel="noopener noreferrer">Provider documentation</a></p>
         </div>
       </details>
@@ -113,6 +137,11 @@
       state.data = await res.json();
       $("#logout").hidden = state.data.authMode !== "password";
       render();
+      // Back from a provider's sign-in page: say how it went, then tidy the address.
+      const signinResult = new URLSearchParams(location.search).get("signin");
+      if (signinResult === "ok")
+        status("Signed in. Costs appear after the next refresh, within 10 minutes, or press Refresh on the dashboard.");
+      if (signinResult) history.replaceState(null, "", location.pathname + location.hash);
     } catch (err) {
       status(`Could not load settings (${err.message}).`, true);
     }
@@ -139,6 +168,27 @@
     } catch (err) {
       btn.disabled = false;
       status(`Could not change ${p.name} (${err.message}).`, true);
+    }
+  }
+
+  async function disconnect(group, name, btn) {
+    if (!confirm(`Sign out of ${name}? The costs read with this sign-in are deleted from the dashboard.`)) return;
+    btn.disabled = true;
+    try {
+      const res = await fetch("/api/oauth/disconnect", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-Requested-With": "ccm" },
+        body: JSON.stringify({ group }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      state.data = body;
+      render();
+      status(`Signed out of ${name}.`);
+    } catch (err) {
+      btn.disabled = false;
+      status(`Could not sign out of ${name} (${err.message}).`, true);
     }
   }
 
@@ -339,6 +389,8 @@
     document.addEventListener("click", (e) => {
       const t = e.target.closest("[data-toggle]");
       if (t) toggle(t.dataset.toggle, t);
+      const d = e.target.closest("[data-disconnect]");
+      if (d) disconnect(d.dataset.disconnect, d.dataset.name, d);
       const addRule = e.target.closest("#add-rule");
       if (addRule) {
         const source = ["Shared", "Unassigned"].find((n) => state.projects.includes(n)) || "";

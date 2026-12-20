@@ -1,3 +1,4 @@
+import { oauthAccess } from "../oauth";
 import { secretValue } from "../settings";
 import type { CostRow, Provider, ProviderResult } from "../types";
 import { fetchJson, money } from "../util";
@@ -57,6 +58,7 @@ export const digitaloceanProvider: Provider = {
   name: "DigitalOcean",
   category: "cloud",
   schedule: "frequent",
+  oauth: "digitalocean",
   setup: {
     secrets: ["DIGITALOCEAN_TOKEN"],
     hint: "Create a personal access token with read access to billing and store it as a Worker secret.",
@@ -67,7 +69,8 @@ export const digitaloceanProvider: Provider = {
     "Projects are DigitalOcean projects. Daily views leave DigitalOcean out.",
   ],
   async fetchCosts(env, ctx): Promise<ProviderResult> {
-    const headers = { Authorization: `Bearer ${secretValue(env, "DIGITALOCEAN_TOKEN")}` };
+    const token = secretValue(env, "DIGITALOCEAN_TOKEN") ?? (await oauthAccess(env, "digitalocean")).accessToken;
+    const headers = { Authorization: `Bearer ${token}` };
     const list = await fetchJson<InvoiceList>(`${API}/invoices?per_page=13`, { headers }, "DigitalOcean invoices");
     const targets: Array<{ uuid: string; month: string }> = [];
     if (list.invoice_preview) {

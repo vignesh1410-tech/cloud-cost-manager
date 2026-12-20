@@ -1,9 +1,22 @@
 import { PROVIDERS } from "./providers";
-import { isConfigured, isEnabled, readSettings, type Settings } from "./settings";
+import { connectedGroups, type OAuthGroup } from "./oauth";
+import { isEnabled, keyConfigured, readSettings, type Settings } from "./settings";
 import type { Provider, ProviderSnapshot } from "./types";
 import { makeProjectMapper } from "./util";
 
 const KEY = (id: string) => `snapshot:${id}`;
+
+/** Connected by API key, or signed in with the provider's account. */
+export async function isConfigured(env: Env, p: Provider, groups?: Set<OAuthGroup>): Promise<boolean> {
+  if (keyConfigured(env, p)) return true;
+  if (!p.oauth) return false;
+  return (groups ?? (await connectedGroups(env))).has(p.oauth);
+}
+
+/** Deletes a provider's stored costs, for example after signing out. */
+export async function deleteSnapshot(env: Env, p: Provider): Promise<void> {
+  await env.CACHE.delete(KEY(p.id));
+}
 
 function baseSnapshot(p: Provider): Omit<ProviderSnapshot, "status" | "fetchedAt"> {
   return {
@@ -86,7 +99,9 @@ export async function dueProviders(
 ): Promise<Provider[]> {
   const s = settings ?? (await readSettings(env));
   const intervals = mode === "cron" ? CRON_INTERVAL_MS : MANUAL_INTERVAL_MS;
-  const candidates = PROVIDERS.filter((p) => isEnabled(s, p) && isConfigured(env, p));
+  const groups = await connectedGroups(env);
+  const flags = await Promise.all(PROVIDERS.map((p) => isConfigured(env, p, groups)));
+  const candidates = PROVIDERS.filter((p, i) => isEnabled(s, p) && flags[i]);
   const withAge = await Promise.all(
     candidates.map(async (p) => ({ p, last: lastAttempt(await readSnapshot(env, p)) })),
   );
@@ -99,9 +114,10 @@ export async function dueProviders(
 /** Snapshots of every switched-on provider, for the dashboard. */
 export async function readAll(env: Env, settings?: Settings): Promise<ProviderSnapshot[]> {
   const s = settings ?? (await readSettings(env));
+  const groups = await connectedGroups(env);
   return Promise.all(
     PROVIDERS.filter((p) => isEnabled(s, p)).map(async (p): Promise<ProviderSnapshot> => {
-      if (!isConfigured(env, p)) {
+      if (!(await isConfigured(env, p, groups))) {
         return { ...baseSnapshot(p), status: "not_connected", fetchedAt: new Date(0).toISOString() };
       }
       const snap = await readSnapshot(env, p);

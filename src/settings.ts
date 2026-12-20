@@ -38,7 +38,8 @@ export function secretValue(env: Env, name: string): string | undefined {
   return typeof v === "string" && v.length > 0 ? v : undefined;
 }
 
-export function isConfigured(env: Env, p: Provider): boolean {
+/** The provider's API key secrets are set (sign-in is checked separately, in store.ts). */
+export function keyConfigured(env: Env, p: Provider): boolean {
   if (p.isConfigured) return p.isConfigured(env);
   return p.setup.secrets.every((s) => secretValue(env, s) !== undefined);
 }

@@ -1,3 +1,4 @@
+import { oauthAccess } from "../oauth";
 import { secretValue } from "../settings";
 import type { CostRow, Provider, ProviderResult } from "../types";
 import { addDays, fetchJson, intVar, isoDay, money, startOfUtcDay } from "../util";
@@ -39,6 +40,7 @@ export const azureProvider: Provider = {
   name: "Azure",
   category: "cloud",
   schedule: "twice_daily",
+  oauth: "azure",
   setup: {
     secrets: ["AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET", "AZURE_SUBSCRIPTION_ID"],
     hint: "Create an app registration, give it the Cost Management Reader role on the subscription, and store the four IDs and the secret.",
@@ -50,12 +52,21 @@ export const azureProvider: Provider = {
     "Amounts are in the subscription's billing currency. If that is not US dollars, the card says so.",
   ],
   async fetchCosts(env, ctx): Promise<ProviderResult> {
-    const bearer = await azureToken(
-      secretValue(env, "AZURE_TENANT_ID")!,
-      secretValue(env, "AZURE_CLIENT_ID")!,
-      secretValue(env, "AZURE_CLIENT_SECRET")!,
+    // The app registration's own secret (client credentials) wins; otherwise the signed-in account.
+    const keyed = ["AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET", "AZURE_SUBSCRIPTION_ID"].every((n) =>
+      secretValue(env, n),
     );
-    const sub = encodeURIComponent(secretValue(env, "AZURE_SUBSCRIPTION_ID")!);
+    const signin = keyed ? null : await oauthAccess(env, "azure");
+    const bearer = keyed
+      ? await azureToken(
+          secretValue(env, "AZURE_TENANT_ID")!,
+          secretValue(env, "AZURE_CLIENT_ID")!,
+          secretValue(env, "AZURE_CLIENT_SECRET")!,
+        )
+      : signin!.accessToken;
+    const subId = keyed ? secretValue(env, "AZURE_SUBSCRIPTION_ID") : signin!.meta?.subscriptionId;
+    if (!subId) throw new Error("No Azure subscription found for the signed-in account");
+    const sub = encodeURIComponent(subId);
     const tag = env.AWS_PROJECT_TAG || "Project";
     const today = startOfUtcDay(ctx.now);
     // The Query API accepts at most one year per request.

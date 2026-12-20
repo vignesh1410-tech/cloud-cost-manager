@@ -1,3 +1,4 @@
+import { oauthAccess } from "../oauth";
 import { secretValue } from "../settings";
 import type { CostRow, Provider, ProviderResult } from "../types";
 import { fetchJson, money, startOfUtcDay } from "../util";
@@ -24,6 +25,7 @@ export const githubProvider: Provider = {
   name: "GitHub",
   category: "platform",
   schedule: "frequent",
+  oauth: "github",
   setup: {
     secrets: ["GITHUB_BILLING_TOKEN"],
     optional: ["GITHUB_BILLING_USER", "GITHUB_BILLING_ORG"],
@@ -42,13 +44,18 @@ export const githubProvider: Provider = {
     );
   },
   async fetchCosts(env, ctx): Promise<ProviderResult> {
+    // An API key wins; otherwise the signed-in account (its own login unless an org is set).
+    const keyed = Boolean(secretValue(env, "GITHUB_BILLING_TOKEN"));
+    const signin = keyed ? null : await oauthAccess(env, "github");
+    const token = keyed ? secretValue(env, "GITHUB_BILLING_TOKEN")! : signin!.accessToken;
     const org = secretValue(env, "GITHUB_BILLING_ORG");
-    const user = secretValue(env, "GITHUB_BILLING_USER");
+    const user = secretValue(env, "GITHUB_BILLING_USER") ?? signin?.meta?.login;
+    if (!org && !user) throw new Error("Set GITHUB_BILLING_USER or GITHUB_BILLING_ORG");
     const base = org
       ? `https://api.github.com/organizations/${encodeURIComponent(org)}/settings/billing/usage`
-      : `https://api.github.com/users/${encodeURIComponent(user!)}/settings/billing/usage`;
+      : `https://api.github.com/users/${encodeURIComponent(user ?? "")}/settings/billing/usage`;
     const headers = {
-      Authorization: `Bearer ${secretValue(env, "GITHUB_BILLING_TOKEN")}`,
+      Authorization: `Bearer ${token}`,
       Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": "2026-03-10",
       "User-Agent": "cloud-cost-manager",

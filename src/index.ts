@@ -7,12 +7,25 @@ import {
   isAuthenticated,
 } from "./auth";
 import { readAllocation, validateRules, writeAllocation } from "./allocation";
-import { GUIDES } from "./guides";
+import { GUIDES, SIGNIN_STEPS } from "./guides";
 import { handleMcp } from "./mcp";
 import { loginPage, setupPage } from "./pages";
 import { PROVIDERS } from "./providers";
-import { isConfigured, isEnabled, readSettings, secretValue, setProviderEnabled } from "./settings";
-import { dueProviders, readAll, readSnapshot, refreshProvider } from "./store";
+import {
+  clearNonceCookie,
+  connectedGroups,
+  disconnectOAuth,
+  finishOAuth,
+  isOAuthGroup,
+  OAUTH,
+  oauthAvailable,
+  readOAuth,
+  redirectUri,
+  startOAuth,
+  type OAuthGroup,
+} from "./oauth";
+import { isEnabled, keyConfigured, readSettings, secretValue, setProviderEnabled } from "./settings";
+import { deleteSnapshot, dueProviders, isConfigured, readAll, readSnapshot, refreshProvider } from "./store";
 
 /** Files that carry no cost data and are needed by the sign-in page. */
 const PUBLIC_ASSETS = new Set(["/styles.css", "/theme.js", "/favicon.svg"]);
@@ -92,11 +105,36 @@ async function handleRefresh(request: Request, env: Env): Promise<Response> {
   return json({ id: p.id, status: snap.status });
 }
 
-async function settingsList(env: Env) {
+async function oauthInfo(env: Env, group: OAuthGroup, origin: string) {
+  const s = OAUTH[group];
+  const rec = oauthAvailable(env, group) ? await readOAuth(env, group) : null;
+  return {
+    group,
+    name: s.name,
+    // The OAuth app's client ID and secret are set, so "Sign in" can be offered.
+    available: oauthAvailable(env, group),
+    // Only whether a sign-in is stored and a display label. Tokens never leave the Worker.
+    connected: Boolean(rec),
+    label: rec?.label,
+    connectedAt: rec?.connectedAt,
+    secrets: [s.clientIdSecret, s.clientSecretSecret, ...(s.requires ?? [])].map((name) => ({
+      name,
+      set: secretValue(env, name) !== undefined,
+    })),
+    redirectUri: redirectUri(origin, group),
+    registerUrl: s.registerUrl,
+    // Provider sign-in that cannot be revoked from here (no revoke endpoint): say where to do it.
+    revocable: Boolean(s.revokeUrl),
+    steps: SIGNIN_STEPS[group],
+  };
+}
+
+async function settingsList(env: Env, origin: string) {
   const settings = await readSettings(env);
+  const groups = await connectedGroups(env);
   const providers = await Promise.all(
     PROVIDERS.map(async (p) => {
-      const configured = isConfigured(env, p);
+      const configured = await isConfigured(env, p, groups);
       const snap = configured ? await readSnapshot(env, p) : null;
       return {
         id: p.id,
@@ -121,6 +159,9 @@ async function settingsList(env: Env) {
         docs: p.setup.docs,
         notes: p.notes,
         guide: GUIDES[p.id],
+        // How this provider is connected: by API key, by sign-in, or not at all.
+        via: keyConfigured(env, p) ? "key" : configured ? "oauth" : undefined,
+        oauth: p.oauth ? await oauthInfo(env, p.oauth, origin) : undefined,
       };
     }),
   );
@@ -145,10 +186,10 @@ async function handleSettingsUpdate(request: Request, env: Env, ctx: ExecutionCo
   if (!p || typeof body.enabled !== "boolean") return json({ error: "Unknown provider or bad value" }, 400);
   await setProviderEnabled(env, p.id, body.enabled);
   // Switching on a connected free provider that has no data yet: fetch it now in the background.
-  if (body.enabled && p.schedule === "frequent" && isConfigured(env, p) && !(await readSnapshot(env, p))) {
+  if (body.enabled && p.schedule === "frequent" && (await isConfigured(env, p)) && !(await readSnapshot(env, p))) {
     ctx.waitUntil(refreshProvider(env, p).then(() => undefined));
   }
-  return json(await settingsList(env));
+  return json(await settingsList(env, new URL(request.url).origin));
 }
 
 async function handleAllocationUpdate(request: Request, env: Env): Promise<Response> {
@@ -168,6 +209,55 @@ async function handleAllocationUpdate(request: Request, env: Env): Promise<Respo
   return json(await writeAllocation(env, rules));
 }
 
+/** Same-site page that moves on to Settings, so the Strict session cookie is sent again. */
+function backToSettings(message: string, ok: boolean): Response {
+  const target = `/settings?signin=${ok ? "ok" : "error"}#providers`;
+  const esc = message.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  return html(
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">` +
+      `<meta http-equiv="refresh" content="${ok ? 0 : 6};url=${target}"><title>Sign-in · Cloud Cost Manager</title>` +
+      `<link rel="stylesheet" href="/styles.css"></head><body class="gate"><main class="gate-card"><h1>${ok ? "Signed in" : "Sign-in failed"}</h1>` +
+      `<p>${esc}</p><p><a href="${target}">Back to Settings</a></p></main></body></html>`,
+    ok ? 200 : 400,
+    { "Set-Cookie": clearNonceCookie },
+  );
+}
+
+function handleOAuthStart(env: Env, path: string, origin: string): Promise<Response> | Response {
+  const group = path.slice("/oauth/start/".length);
+  if (!isOAuthGroup(group) || !oauthAvailable(env, group)) return html("<!doctype html><p>Not set up.</p>", 404);
+  return startOAuth(env, group, origin).then(({ location, cookie }) => redirect(location, { "Set-Cookie": cookie }));
+}
+
+async function handleOAuthCallback(request: Request, env: Env, path: string): Promise<Response> {
+  const group = path.slice("/oauth/callback/".length);
+  if (!isOAuthGroup(group) || !oauthAvailable(env, group)) return html("<!doctype html><p>Not found.</p>", 404);
+  try {
+    const rec = await finishOAuth(env, group, request);
+    // Clear any old snapshot; the next refresh (cron within 10 minutes, or Refresh) fetches with the sign-in.
+    for (const p of PROVIDERS) if (p.oauth === group && !keyConfigured(env, p)) await deleteSnapshot(env, p);
+    return backToSettings(`Signed in with ${OAUTH[group].name}${rec.label ? ` (${rec.label})` : ""}.`, true);
+  } catch (err) {
+    return backToSettings(err instanceof Error ? err.message : "Sign-in failed.", false);
+  }
+}
+
+async function handleDisconnect(request: Request, env: Env, origin: string): Promise<Response> {
+  if (request.headers.get("X-Requested-With") !== "ccm") return json({ error: "Bad request" }, 400);
+  let body: { group?: unknown } = {};
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: "Invalid JSON" }, 400);
+  }
+  const group = String(body.group ?? "");
+  if (!isOAuthGroup(group)) return json({ error: "Unknown provider" }, 400);
+  await disconnectOAuth(env, group);
+  // Costs fetched with that sign-in are deleted too, unless an API key still connects the provider.
+  for (const p of PROVIDERS) if (p.oauth === group && !keyConfigured(env, p)) await deleteSnapshot(env, p);
+  return json(await settingsList(env, origin));
+}
+
 export default {
   async fetch(request, env, ctx): Promise<Response> {
     const url = new URL(request.url);
@@ -179,6 +269,10 @@ export default {
 
     const mode = authMode(env);
     if (mode === "none") return html(setupPage(), 503);
+    // The provider sends the browser back here from its own site, so the SameSite=Strict session
+    // cookie is not sent. The single-use state and the nonce cookie set at the start, which only a
+    // signed-in owner can reach, authenticate the callback instead.
+    if (path.startsWith("/oauth/callback/") && request.method === "GET") return handleOAuthCallback(request, env, path);
 
     if (mode === "password") {
       if (path === "/login") return handleLogin(request, env);
@@ -198,7 +292,10 @@ export default {
       return json({ providers, allocation, generatedAt: new Date().toISOString(), authMode: mode });
     }
     if (path === "/api/refresh" && request.method === "POST") return handleRefresh(request, env);
-    if (path === "/api/settings" && request.method === "GET") return json(await settingsList(env));
+    if (path === "/api/settings" && request.method === "GET") return json(await settingsList(env, url.origin));
+    if (path === "/api/oauth/disconnect" && request.method === "POST")
+      return handleDisconnect(request, env, url.origin);
+    if (path.startsWith("/oauth/start/") && request.method === "GET") return handleOAuthStart(env, path, url.origin);
     if (path === "/api/settings" && request.method === "POST") return handleSettingsUpdate(request, env, ctx);
     if (path === "/api/allocation" && request.method === "GET") return json(await readAllocation(env));
     if (path === "/api/allocation" && request.method === "POST") return handleAllocationUpdate(request, env);

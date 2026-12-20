@@ -1,3 +1,4 @@
+import { oauthAccess } from "../oauth";
 import { secretValue } from "../settings";
 import type { CostRow, Provider, ProviderResult } from "../types";
 import { fetchJson, isoMonth, money } from "../util";
@@ -25,6 +26,7 @@ export const linodeProvider: Provider = {
   name: "Akamai Cloud (Linode)",
   category: "cloud",
   schedule: "frequent",
+  oauth: "linode",
   setup: {
     secrets: ["LINODE_TOKEN"],
     optional: ["LINODE_PROJECT"],
@@ -37,7 +39,7 @@ export const linodeProvider: Provider = {
   ],
   async fetchCosts(env, ctx): Promise<ProviderResult> {
     const headers = {
-      Authorization: `Bearer ${secretValue(env, "LINODE_TOKEN")}`,
+      Authorization: `Bearer ${secretValue(env, "LINODE_TOKEN") ?? (await oauthAccess(env, "linode")).accessToken}`,
       "X-Filter": JSON.stringify({ "+order_by": "date", "+order": "desc" }),
     };
     const project = ctx.project(secretValue(env, "LINODE_PROJECT") ?? "");

@@ -24,6 +24,31 @@
     return '<span class="badge badge-pending">Waiting for data</span>';
   }
 
+  /** Steps to sign in with the provider's account instead of a key. */
+  function signinGuide(p) {
+    const o = p.oauth;
+    if (!o || !o.steps) return "";
+    const chips = o.secrets
+      .map(
+        (s) =>
+          `<li class="secret ${s.set ? "is-set" : ""}"><code>${esc(s.name)}</code><span>${s.set ? "Set" : "Missing"}</span></li>`,
+      )
+      .join("");
+    const state = o.connected
+      ? `Signed in${o.label ? ` as ${esc(o.label)}` : ""}.`
+      : o.available
+        ? 'Ready: press <a href="/settings#providers">Sign in</a> in Settings.'
+        : "Not set up.";
+    return `<details class="signin-guide">
+        <summary>Sign in with ${esc(o.name)} instead of a key</summary>
+        <p class="muted">${state}</p>
+        <ol class="steps">${o.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>
+        <p class="muted">Callback (redirect) URL to register:</p>
+        <pre>${esc(o.redirectUri)}</pre>
+        <ul class="secrets" aria-label="Sign-in secrets for ${esc(p.name)}">${chips}</ul>
+      </details>`;
+  }
+
   function article(p) {
     const g = p.guide || { steps: [], checkCost: "", delay: "" };
     const chips = p.secrets
@@ -44,6 +69,7 @@
       </dl>
       <ol class="steps">${g.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>
       <ul class="secrets" aria-label="Secrets for ${esc(p.name)}">${chips}</ul>
+      ${signinGuide(p)}
       <details>
         <summary>What the numbers include</summary>
         <ul class="notes">${p.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>
