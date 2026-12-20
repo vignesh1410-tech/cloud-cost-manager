@@ -38,7 +38,10 @@
     return n >= 10000 ? usdCompact.format(n) : "$" + intFmt.format(Math.round(n));
   }
   function esc(s) {
-    return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+    return String(s).replace(
+      /[&<>"']/g,
+      (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+    );
   }
   function ago(iso) {
     const t = new Date(iso).getTime();
@@ -80,9 +83,23 @@
 
   // ---------- data helpers ----------
 
-  const seriesVar = (id) => `var(--s-${id}, var(--text-3))`;
+  // Colour follows the provider: slots 1-6 go to connected providers in registry order and do not
+  // change with the date range or the amounts. Providers past the sixth share the gray "Other".
+  const MAX_SLOTS = 6;
+  let slotOf = new Map();
+  function assignSlots() {
+    slotOf = new Map();
+    state.data.providers
+      .filter((p) => p.status !== "not_connected")
+      .forEach((p, i) => slotOf.set(p.id, i < MAX_SLOTS ? i + 1 : 0));
+  }
+  const seriesVar = (id) => {
+    const slot = slotOf.get(id);
+    return slot ? `var(--s${slot})` : "var(--s-other)";
+  };
   const val = (r) => (state.basis === "net" ? r.net : r.gross);
-  const hasData = (p) => (p.status === "ok" || p.status === "error") && (p.daily.length > 0 || (p.monthly || []).length > 0);
+  const hasData = (p) =>
+    (p.status === "ok" || p.status === "error") && (p.daily.length > 0 || (p.monthly || []).length > 0);
   const withData = () => state.data.providers.filter(hasData);
 
   function dailyIn(p, from, to) {
@@ -146,7 +163,9 @@
     $("#lastmonth-value").textContent = providers.length ? money(lastTotal) : "–";
     $("#lastmonth-note").textContent = providers.length ? "Full month" : "";
 
-    const byProject = [...groupBy(mtdRows, "project")].map(([name, rows]) => [name, sum(rows)]).sort((a, b) => b[1] - a[1]);
+    const byProject = [...groupBy(mtdRows, "project")]
+      .map(([name, rows]) => [name, sum(rows)])
+      .sort((a, b) => b[1] - a[1]);
     if (byProject.length && byProject[0][1] > 0) {
       $("#topproject-value").textContent = byProject[0][0];
       const share = mtd > 0 ? Math.round((byProject[0][1] / mtd) * 100) : 0;
@@ -167,19 +186,6 @@
     if (p.status === "error") return '<span class="badge badge-error">Refresh failed</span>';
     if (p.status === "pending") return '<span class="badge badge-pending">Waiting for data</span>';
     return '<span class="badge">Not connected</span>';
-  }
-
-  function connectBlock(p) {
-    const cmds = p.setup.secrets.map((s) => `npx wrangler secret put ${s}`).join("\n");
-    const optional = (p.setup.optional || []).length
-      ? `<p>Optional: ${p.setup.optional.map((s) => `<code>${esc(s)}</code>`).join(", ")}</p>`
-      : "";
-    return `<div class="connect">
-      <p>${esc(p.setup.hint)}</p>
-      <pre>${esc(cmds)}</pre>
-      ${optional}
-      <p><a href="${esc(p.setup.docs)}" target="_blank" rel="noopener noreferrer">Provider documentation</a></p>
-    </div>`;
   }
 
   function planBlock(p) {
@@ -240,13 +246,13 @@
     const dayOfMonth = Number(today.slice(8, 10));
     const daysInMonth = Number(monthEnd(today).slice(8, 10));
     const html = state.data.providers
+      .filter((p) => p.status !== "not_connected")
       .map((p) => {
         let body = "";
-        if (p.status === "not_connected") {
-          body = connectBlock(p);
-        } else {
+        {
           if (p.status === "error") body += `<p class="alert">${esc(p.message || "The last refresh failed.")}</p>`;
-          if (p.status === "pending") body += `<p class="alert alert-pending">${esc(p.message || "Waiting for the first refresh.")}</p>`;
+          if (p.status === "pending")
+            body += `<p class="alert alert-pending">${esc(p.message || "Waiting for the first refresh.")}</p>`;
           if (hasData(p)) {
             const rows = dailyIn(p, mStart, today);
             const mtd = sum(rows);
@@ -255,7 +261,8 @@
             const otherBasis = sum(rows, (r) => (state.basis === "net" ? r.gross : r.net));
             const sub = [];
             if (forecast != null) sub.push(`forecast ${money(forecast)}`);
-            if (Math.abs(otherBasis - mtd) >= 0.005) sub.push(`${state.basis === "net" ? "before" : "after"} credits ${money(otherBasis)}`);
+            if (Math.abs(otherBasis - mtd) >= 0.005)
+              sub.push(`${state.basis === "net" ? "before" : "after"} credits ${money(otherBasis)}`);
             body += `<div class="card-figure"><span class="card-amount">${money(mtd)}</span><span class="card-sub">${sub.join(" · ")}</span></div>`;
             body += planBlock(p);
             body += projectsBlock(p, mStart, today);
@@ -273,7 +280,15 @@
         </article>`;
       })
       .join("");
-    $("#cards").innerHTML = html;
+    const waiting = state.data.providers.filter((p) => p.status === "not_connected");
+    $("#cards").innerHTML =
+      html ||
+      (waiting.length ? "" : '<p class="empty-note">Every provider is switched off. Switch one on in Settings.</p>');
+
+    $("#not-connected").hidden = waiting.length === 0;
+    $("#not-connected").innerHTML = waiting.length
+      ? `<p><span class="muted">Not connected:</span> ${waiting.map((p) => esc(p.name)).join(", ")}.</p><a class="btn btn-quiet" href="/settings">Set up in Settings</a>`
+      : "";
   }
 
   document.addEventListener("click", (e) => {
@@ -300,7 +315,12 @@
       case "12m":
         return { from: addMonths(today, -11), to: today, gran: "month", label: "Last 12 months" };
       case "custom":
-        return { from: state.customFrom, to: state.customTo, gran: "day", label: `${fmtDay(state.customFrom)} to ${fmtDay(state.customTo)}` };
+        return {
+          from: state.customFrom,
+          to: state.customTo,
+          gran: "day",
+          label: `${fmtDay(state.customFrom)} to ${fmtDay(state.customTo)}`,
+        };
       default:
         return { from: addDays(today, -29), to: today, gran: "day", label: "Last 30 days" };
     }
@@ -331,7 +351,17 @@
       }
       return { id: p.id, name: p.name, values };
     });
-    return { keys, series, gran: range.gran };
+    // More than six series: fold the rest into one gray "Other" series.
+    const named = series.filter((s) => (slotOf.get(s.id) || 0) > 0);
+    const rest = series.filter((s) => !((slotOf.get(s.id) || 0) > 0));
+    if (rest.length) {
+      named.push({
+        id: "other",
+        name: rest.length === 1 ? rest[0].name : `Other (${rest.length})`,
+        values: keys.map((_, i) => rest.reduce((t, s) => t + s.values[i], 0)),
+      });
+    }
+    return { keys, series: named, gran: range.gran };
   }
 
   function coverageNote(range) {
@@ -366,9 +396,13 @@
     const grand = totals.reduce((a, b) => a + b, 0);
 
     $("#range-total").textContent = money(grand);
-    $("#range-caption").textContent = `${range.label}, ${state.basis === "net" ? "after" : "before"} credits. ${coverageNote(range)}`;
+    $("#range-caption").textContent =
+      `${range.label}, ${state.basis === "net" ? "after" : "before"} credits. ${coverageNote(range)}`;
     $("#legend").innerHTML = m.series
-      .map((s) => `<li><span class="swatch" style="--series:${seriesVar(s.id)}" aria-hidden="true"></span>${esc(s.name)}</li>`)
+      .map(
+        (s) =>
+          `<li><span class="swatch" style="--series:${seriesVar(s.id)}" aria-hidden="true"></span>${esc(s.name)}</li>`,
+      )
       .join("");
 
     if (!m.series.length) {
@@ -456,7 +490,8 @@
       let i = state.activeIndex;
       if (e.key === "Home") i = 0;
       else if (e.key === "End") i = m.keys.length - 1;
-      else i = i < 0 ? m.keys.length - 1 : Math.min(m.keys.length - 1, Math.max(0, i + (e.key === "ArrowRight" ? 1 : -1)));
+      else
+        i = i < 0 ? m.keys.length - 1 : Math.min(m.keys.length - 1, Math.max(0, i + (e.key === "ArrowRight" ? 1 : -1)));
       setActive(i, { band, padLeft: pad.left, width });
     });
     svg.addEventListener("blur", () => setActive(-1));
@@ -484,7 +519,10 @@
     tip.innerHTML =
       `<p class="tt-title">${m.gran === "month" ? fmtMonth(k) : fmtDay(k)}</p>` +
       m.series
-        .map((s) => `<p class="tt-row"><span class="swatch" style="--series:${seriesVar(s.id)}"></span><span>${esc(s.name)}</span><span>${money(s.values[i])}</span></p>`)
+        .map(
+          (s) =>
+            `<p class="tt-row"><span class="swatch" style="--series:${seriesVar(s.id)}"></span><span>${esc(s.name)}</span><span>${money(s.values[i])}</span></p>`,
+        )
         .join("") +
       `<p class="tt-row tt-total"><span>Total</span><span>${money(total)}</span></p>`;
     tip.hidden = false;
@@ -508,7 +546,9 @@
       .join("")}<th scope="col">Total</th></tr>`;
     const body = m.keys
       .map((k, i) => {
-        const cells = m.series.map((s) => `<td class="${Math.abs(s.values[i]) < 0.005 ? "zero" : ""}">${money(s.values[i])}</td>`).join("");
+        const cells = m.series
+          .map((s) => `<td class="${Math.abs(s.values[i]) < 0.005 ? "zero" : ""}">${money(s.values[i])}</td>`)
+          .join("");
         return `<tr><th scope="row">${m.gran === "month" ? fmtMonth(k) : fmtDay(k)}</th>${cells}<td>${money(totals[i])}</td></tr>`;
       })
       .reverse()
@@ -548,7 +588,10 @@
     const colTotals = perProvider.map((_, j) => rows.reduce((t, r) => t + r.cells[j], 0));
     const grand = colTotals.reduce((a, b) => a + b, 0);
     const head = `<tr><th scope="col">Project</th>${providers
-      .map((p) => `<th scope="col"><span class="th-key"><span class="swatch" style="--series:${seriesVar(p.id)}" aria-hidden="true"></span>${esc(p.name)}</span></th>`)
+      .map(
+        (p) =>
+          `<th scope="col"><span class="th-key"><span class="swatch" style="--series:${seriesVar(p.id)}" aria-hidden="true"></span>${esc(p.name)}</span></th>`,
+      )
       .join("")}<th scope="col">Total</th></tr>`;
     const body = rows
       .map(
@@ -559,13 +602,16 @@
       )
       .join("");
     const foot = `<tr><td>Total</td>${colTotals.map((v) => `<td>${money(v)}</td>`).join("")}<td>${money(grand)}</td></tr>`;
-    $("#projects-table").innerHTML = `<table class="data"><thead>${head}</thead><tbody>${body}</tbody><tfoot>${foot}</tfoot></table>`;
+    $("#projects-table").innerHTML =
+      `<table class="data"><thead>${head}</thead><tbody>${body}</tbody><tfoot>${foot}</tfoot></table>`;
   }
 
   // ---------- controls ----------
 
   function setPressed(container, attr, value) {
-    container.querySelectorAll(`[${attr}]`).forEach((b) => b.setAttribute("aria-pressed", String(b.getAttribute(attr) === value)));
+    container
+      .querySelectorAll(`[${attr}]`)
+      .forEach((b) => b.setAttribute("aria-pressed", String(b.getAttribute(attr) === value)));
   }
 
   function syncRangeInputs() {
@@ -608,8 +654,12 @@
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       state.data = await res.json();
+      assignSlots();
       renderAll();
-      const oldest = state.data.providers.filter((p) => p.status === "ok").map((p) => p.fetchedAt).sort()[0];
+      const oldest = state.data.providers
+        .filter((p) => p.status === "ok")
+        .map((p) => p.fetchedAt)
+        .sort()[0];
       status(oldest ? `Data updated ${ago(oldest)}.` : "");
     } catch (err) {
       status(`Could not load cost data (${err.message}).`, true);
@@ -622,7 +672,11 @@
     btn.textContent = "Refreshing…";
     status("Fetching the latest costs from each provider…");
     try {
-      const res = await fetch("/api/refresh", { method: "POST", headers: { "X-Requested-With": "ccm" }, credentials: "same-origin" });
+      const res = await fetch("/api/refresh", {
+        method: "POST",
+        headers: { "X-Requested-With": "ccm" },
+        credentials: "same-origin",
+      });
       const body = await res.json().catch(() => ({}));
       if (res.status === 429) {
         status(body.error || "Refreshed a few minutes ago. Try again later.");
@@ -630,6 +684,7 @@
         throw new Error(body.error || `HTTP ${res.status}`);
       } else {
         state.data = { ...state.data, ...body };
+        assignSlots();
         renderAll();
         const failed = body.providers.filter((p) => p.status === "error").map((p) => p.name);
         status(failed.length ? `Refreshed. Failed: ${failed.join(", ")}.` : "Refreshed just now.", failed.length > 0);

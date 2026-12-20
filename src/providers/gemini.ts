@@ -49,9 +49,7 @@ async function googleAccessToken(sa: ServiceAccount, scope: string): Promise<str
   const now = Math.floor(Date.now() / 1000);
   const tokenUri = sa.token_uri ?? "https://oauth2.googleapis.com/token";
   const header = b64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
-  const claims = b64url(
-    JSON.stringify({ iss: sa.client_email, scope, aud: tokenUri, iat: now, exp: now + 3600 }),
-  );
+  const claims = b64url(JSON.stringify({ iss: sa.client_email, scope, aud: tokenUri, iat: now, exp: now + 3600 }));
   const key = await crypto.subtle.importKey(
     "pkcs8",
     pemToPkcs8(sa.private_key),
@@ -76,30 +74,28 @@ async function googleAccessToken(sa: ServiceAccount, scope: string): Promise<str
 /** `project.dataset.table`, letters, digits, dash, underscore only. */
 const TABLE_RE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_]+\.[A-Za-z0-9_]+$/;
 
-export const geminiProvider: Provider = {
-  id: "gemini",
-  name: "Gemini API",
-  schedule: "frequent",
-  setup: {
-    secrets: ["GCP_SERVICE_ACCOUNT_JSON", "GCP_BILLING_TABLE"],
-    optional: ["GEMINI_SERVICES"],
-    hint: "Turn on Cloud Billing export to BigQuery, then store a read-only service account key and the export table ID as Worker secrets.",
-    docs: "https://cloud.google.com/billing/docs/how-to/export-data-bigquery",
-  },
-  notes: [
-    "Read from the Cloud Billing export in BigQuery. The export holds data only from the day it was turned on.",
-    "Google writes cost lines to the export several times a day; the newest day is often incomplete.",
-    "Free-tier Gemini usage (AI Studio keys without billing) costs nothing and does not appear.",
-    "Projects are Google Cloud projects: the `project` label when set, otherwise the project ID.",
-  ],
-  isConfigured(env) {
-    return Boolean(env.GCP_SERVICE_ACCOUNT_JSON && env.GCP_BILLING_TABLE);
-  },
-  async fetchCosts(env, ctx): Promise<ProviderResult> {
+const DEFAULT_GEMINI_SERVICES = "Gemini API|Generative Language API|Vertex AI";
+const SETUP_SECRETS = ["GCP_SERVICE_ACCOUNT_JSON", "GCP_BILLING_TABLE"];
+const EXPORT_DOCS = "https://cloud.google.com/billing/docs/how-to/export-data-bigquery";
+const SHARED_NOTES = [
+  "Read from the Cloud Billing export in BigQuery. The export holds data only from the day it was turned on.",
+  "Google writes cost lines to the export several times a day; the newest day is often incomplete.",
+  "Projects are Google Cloud projects: the `project` label when set, otherwise the project ID.",
+];
+
+interface GcpOptions {
+  /** include: only the Gemini services; exclude: everything else, so the two never double count. */
+  mode: "include" | "exclude";
+  /** BigQuery expression used as the "service" column. */
+  serviceColumn: string;
+}
+
+function gcpFetch(opts: GcpOptions): Provider["fetchCosts"] {
+  return async (env, ctx): Promise<ProviderResult> => {
     const sa = JSON.parse(env.GCP_SERVICE_ACCOUNT_JSON!) as ServiceAccount;
     const table = env.GCP_BILLING_TABLE!.trim().replace(/`/g, "");
     if (!TABLE_RE.test(table)) throw new Error("GCP_BILLING_TABLE must look like project.dataset.table");
-    const services = env.GEMINI_SERVICES || "Gemini API|Generative Language API|Vertex AI";
+    const services = env.GEMINI_SERVICES || DEFAULT_GEMINI_SERVICES;
     const today = startOfUtcDay(ctx.now);
     const from = isoDay(addDays(today, -intVar(env.HISTORY_DAYS, 365)));
 
@@ -108,13 +104,13 @@ export const geminiProvider: Provider = {
         FORMAT_DATE('%F', DATE(usage_start_time)) AS day,
         project.id AS project_id,
         IFNULL((SELECT value FROM UNNEST(project.labels) WHERE key = 'project' LIMIT 1), '') AS project_label,
-        sku.description AS sku,
+        ${opts.serviceColumn} AS sku,
         SUM(cost) AS gross,
         SUM(cost) + SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) AS c), 0)) AS net
       FROM \`${table}\`
       WHERE DATE(_PARTITIONTIME) >= DATE_SUB(@from_day, INTERVAL 2 DAY)
         AND DATE(usage_start_time) >= @from_day
-        AND REGEXP_CONTAINS(service.description, @services)
+        AND ${opts.mode === "include" ? "" : "NOT "}REGEXP_CONTAINS(service.description, @services)
       GROUP BY day, project_id, project_label, sku
       HAVING gross != 0 OR net != 0`;
 
@@ -167,5 +163,41 @@ export const geminiProvider: Provider = {
     });
 
     return { daily, dailyFrom: from };
+  };
+}
+
+export const geminiProvider: Provider = {
+  id: "gemini",
+  name: "Gemini API",
+  category: "ai",
+  schedule: "frequent",
+  setup: {
+    secrets: SETUP_SECRETS,
+    optional: ["GEMINI_SERVICES"],
+    hint: "Turn on Cloud Billing export to BigQuery, then store a read-only service account key and the export table ID as Worker secrets.",
+    docs: EXPORT_DOCS,
   },
+  notes: [
+    ...SHARED_NOTES,
+    "Free-tier Gemini usage (AI Studio keys without billing) costs nothing and does not appear.",
+  ],
+  fetchCosts: gcpFetch({ mode: "include", serviceColumn: "sku.description" }),
+};
+
+export const googleCloudProvider: Provider = {
+  id: "gcp",
+  name: "Google Cloud",
+  category: "cloud",
+  schedule: "frequent",
+  setup: {
+    secrets: SETUP_SECRETS,
+    optional: ["GEMINI_SERVICES"],
+    hint: "Uses the same BigQuery billing export and service account as the Gemini API card.",
+    docs: EXPORT_DOCS,
+  },
+  notes: [
+    ...SHARED_NOTES,
+    "Shows every Google Cloud service except the Gemini services, which have their own card, so nothing is counted twice.",
+  ],
+  fetchCosts: gcpFetch({ mode: "exclude", serviceColumn: "service.description" }),
 };

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Settings · Cloud Cost Manager</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script src="/theme.js"></script>
+    <link rel="stylesheet" href="/styles.css" />
+    <script src="/settings.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="topbar">
+      <div class="wrap topbar-inner">
+        <div class="topbar-left">
+          <p class="brand"><span class="brand-mark" aria-hidden="true"></span>Cloud Cost Manager</p>
+          <nav class="tabs" aria-label="Pages">
+            <a href="/">Dashboard</a>
+            <a href="/settings" aria-current="page">Settings</a>
+          </nav>
+        </div>
+        <div class="topbar-controls">
+          <button type="button" class="btn btn-quiet" id="theme" aria-label="Colour theme: system">System</button>
+          <form method="post" action="/logout" id="logout" hidden>
+            <button type="submit" class="btn btn-quiet">Sign out</button>
+          </form>
+        </div>
+      </div>
+    </header>
+
+    <main id="main" class="wrap settings">
+      <div class="settings-head">
+        <div>
+          <h1>Providers</h1>
+          <p class="muted">
+            A provider that is switched off is hidden from the dashboard and never called. API keys stay in Cloudflare
+            as Worker secrets; this page shows only whether each one is set.
+          </p>
+        </div>
+        <div class="segmented" id="filter" role="group" aria-label="Show">
+          <button type="button" data-filter="all" aria-pressed="true">All</button>
+          <button type="button" data-filter="connected" aria-pressed="false">Connected</button>
+          <button type="button" data-filter="missing" aria-pressed="false">Not connected</button>
+        </div>
+      </div>
+      <p class="status-line" id="status" role="status" aria-live="polite"></p>
+      <div id="groups"></div>
+    </main>
+  </body>
+</html>

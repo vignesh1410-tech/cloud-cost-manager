@@ -25,6 +25,7 @@ export interface SetupInfo {
 export interface ProviderSnapshot {
   id: string;
   name: string;
+  category?: ProviderCategory;
   status: ProviderStatus;
   message?: string;
   fetchedAt: string;
@@ -50,15 +51,19 @@ export interface ProviderResult {
   extra?: Record<string, unknown>;
 }
 
+export type ProviderCategory = "cloud" | "ai" | "platform" | "communications";
+
 export interface Provider {
   id: string;
   name: string;
+  category: ProviderCategory;
   /** "aws" runs on the AWS cron only (paid API); "frequent" runs on every cron. */
   schedule: "aws" | "frequent";
   setup: SetupInfo;
   /** Static notes, shown even before the provider is connected. */
   notes: string[];
-  isConfigured(env: Env): boolean;
+  /** Defaults to: every secret in setup.secrets is set. */
+  isConfigured?(env: Env): boolean;
   fetchCosts(env: Env, ctx: FetchContext): Promise<ProviderResult>;
 }
 

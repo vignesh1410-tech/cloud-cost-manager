@@ -113,6 +113,7 @@ function toRows(
 export const awsProvider: Provider = {
   id: "aws",
   name: "AWS",
+  category: "cloud",
   schedule: "aws",
   setup: {
     secrets: ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"],
@@ -124,9 +125,6 @@ export const awsProvider: Provider = {
     "Before credits excludes the Credit and Refund record types. After credits is what AWS bills. Credits carry no Project tag, so they show as their own line.",
     "Cost Explorer data lags by up to 24 hours. Refreshed twice a day ($0.01 per API request).",
   ],
-  isConfigured(env) {
-    return Boolean(env.AWS_ACCESS_KEY_ID && env.AWS_SECRET_ACCESS_KEY);
-  },
   async fetchCosts(env, ctx): Promise<ProviderResult> {
     const client = new AwsClient({
       accessKeyId: env.AWS_ACCESS_KEY_ID!,

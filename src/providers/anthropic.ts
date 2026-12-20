@@ -60,7 +60,11 @@ async function listWorkspaces(key: string): Promise<Map<string, string>> {
   return names;
 }
 
-async function costWindow(key: string, start: string, end: string): Promise<{ rows: CostRowApi[]; refreshedAt?: string | null }> {
+async function costWindow(
+  key: string,
+  start: string,
+  end: string,
+): Promise<{ rows: CostRowApi[]; refreshedAt?: string | null }> {
   const rows: CostRowApi[] = [];
   let page: string | undefined;
   let refreshedAt: string | null | undefined;
@@ -91,6 +95,7 @@ async function costWindow(key: string, start: string, end: string): Promise<{ ro
 export const anthropicProvider: Provider = {
   id: "anthropic",
   name: "Claude API",
+  category: "ai",
   schedule: "frequent",
   setup: {
     secrets: ["ANTHROPIC_ADMIN_KEY"],
@@ -102,9 +107,6 @@ export const anthropicProvider: Provider = {
     "Amounts are after discounts and before any prepaid credits are applied.",
     "Anthropic refreshes cost data within about 4 hours, sometimes up to 24.",
   ],
-  isConfigured(env) {
-    return Boolean(env.ANTHROPIC_ADMIN_KEY);
-  },
   async fetchCosts(env, ctx): Promise<ProviderResult> {
     const key = env.ANTHROPIC_ADMIN_KEY!;
     const names = await listWorkspaces(key);
@@ -130,7 +132,7 @@ export const anthropicProvider: Provider = {
         const amount = Number.parseFloat(r.cost.amount) / 100; // cents -> dollars
         if (!Number.isFinite(amount) || amount === 0) continue;
         const date = r.starting_at.slice(0, 10);
-        const wsName = r.group.workspace_id ? names.get(r.group.workspace_id) ?? r.group.workspace_id : "";
+        const wsName = r.group.workspace_id ? (names.get(r.group.workspace_id) ?? r.group.workspace_id) : "";
         const project = ctx.project(wsName === "Default" ? "" : wsName);
         const service = r.group.model ?? "Other (tools, code execution)";
         const k = `${date}|${project}|${service}`;

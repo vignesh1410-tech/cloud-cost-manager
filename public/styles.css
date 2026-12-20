@@ -16,11 +16,14 @@
   --accent: #1f2328;
   --accent-ink: #ffffff;
   --focus: #257de0;
-  /* data series: categorical slots 1-4, light steps */
-  --s-aws: #257de0;
-  --s-anthropic: #f47230;
-  --s-gemini: #00b894;
-  --s-elevenlabs: #f2a600;
+  /* data series: categorical slots 1-6 (validated order), then a gray Other */
+  --s1: #257de0;
+  --s2: #f47230;
+  --s3: #00b894;
+  --s4: #f2a600;
+  --s5: #ee7fac;
+  --s6: #008a17;
+  --s-other: #9a9ca1;
   /* status */
   --good: #0a7d1c;
   --warn-bg: #fff6e0;
@@ -66,10 +69,13 @@
   --accent: #efefef;
   --accent-ink: #111213;
   --focus: #338ced;
-  --s-aws: #338ced;
-  --s-anthropic: #e76624;
-  --s-gemini: #00a888;
-  --s-elevenlabs: #d28e05;
+  --s1: #338ced;
+  --s2: #e76624;
+  --s3: #00a888;
+  --s4: #d28e05;
+  --s5: #e24d8b;
+  --s6: #0aac23;
+  --s-other: #6c6e73;
   --good: #3ccf55;
   --warn-bg: #2e2510;
   --warn-ink: #f3c96a;
@@ -92,10 +98,13 @@
     --accent: #efefef;
     --accent-ink: #111213;
     --focus: #338ced;
-    --s-aws: #338ced;
-    --s-anthropic: #e76624;
-    --s-gemini: #00a888;
-    --s-elevenlabs: #d28e05;
+    --s1: #338ced;
+    --s2: #e76624;
+    --s3: #00a888;
+    --s4: #d28e05;
+    --s5: #e24d8b;
+    --s6: #0aac23;
+    --s-other: #6c6e73;
     --good: #3ccf55;
     --warn-bg: #2e2510;
     --warn-ink: #f3c96a;
@@ -907,6 +916,246 @@ main {
   color: var(--bad);
 }
 
+/* ---------- page tabs ---------- */
+
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-5);
+  flex-wrap: wrap;
+}
+.tabs {
+  display: flex;
+  gap: var(--sp-1);
+}
+.tabs a {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text-2);
+  text-decoration: none;
+  padding: 6px var(--sp-3);
+  border-radius: var(--radius-sm);
+  transition:
+    background var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+}
+.tabs a:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+.tabs a[aria-current="page"] {
+  color: var(--text);
+  background: var(--surface-2);
+}
+a.btn {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+/* ---------- not-connected strip on the dashboard ---------- */
+
+.not-connected {
+  margin-top: var(--sp-4);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  flex-wrap: wrap;
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  font-size: var(--fs-sm);
+}
+.not-connected[hidden] {
+  display: none;
+}
+
+/* ---------- settings page ---------- */
+
+.settings-head {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: var(--sp-5);
+  flex-wrap: wrap;
+  padding-top: var(--sp-6);
+}
+.settings-head h1 {
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.settings-head p {
+  max-width: 62ch;
+  margin-top: var(--sp-2);
+  font-size: var(--fs-sm);
+}
+.prov-group {
+  margin-top: var(--sp-6);
+}
+.prov-group h2 {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  margin-bottom: var(--sp-3);
+}
+.prov-list {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.prov {
+  padding: var(--sp-4) var(--sp-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.prov + .prov {
+  border-top: 1px solid var(--border);
+}
+.prov.is-off .prov-title h3,
+.prov.is-off .secrets {
+  opacity: 0.55;
+}
+.prov-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}
+.prov-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.prov-title h3 {
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+.prov-title .badge {
+  margin-left: 0;
+}
+.secrets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.secret {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+.secret span {
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+}
+.secret.is-set span {
+  color: var(--good);
+  border-color: color-mix(in srgb, var(--good) 40%, var(--border));
+}
+.prov details summary {
+  cursor: pointer;
+  width: fit-content;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.prov details summary:hover {
+  color: var(--text);
+}
+.prov-setup {
+  margin-top: var(--sp-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.prov-setup pre {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: var(--sp-3);
+  overflow-x: auto;
+  color: var(--text);
+}
+.prov-setup .notes {
+  list-style: disc;
+  padding-left: 1.2em;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* on/off switch */
+.switch {
+  flex: none;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 36px;
+  padding: 0 0 0 52px;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.switch::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 40px;
+  height: 22px;
+  margin-top: -11px;
+  border-radius: 999px;
+  background: var(--border);
+  transition: background var(--dur) var(--ease);
+}
+.switch::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  margin-top: -8px;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
+  transition: transform var(--dur) var(--ease);
+}
+.switch[aria-checked="true"]::before {
+  background: var(--accent);
+}
+.switch[aria-checked="true"]::after {
+  transform: translateX(18px);
+  background: var(--accent-ink);
+}
+.switch:hover::before {
+  background: color-mix(in srgb, var(--text) 30%, var(--border));
+}
+.switch[aria-checked="true"]:hover::before {
+  background: color-mix(in srgb, var(--accent) 85%, var(--bg));
+}
+.switch[disabled] {
+  cursor: progress;
+  opacity: 0.6;
+}
+.switch-label {
+  min-width: 2em;
+}
+
 /* ---------- responsive ---------- */
 
 @media (max-width: 960px) {
@@ -943,6 +1192,9 @@ main {
   }
   .topbar {
     position: static;
+  }
+  .prov {
+    padding: var(--sp-4);
   }
   .topbar-controls .segmented {
     order: -1;

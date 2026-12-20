@@ -1,7 +1,7 @@
 import type { Provider } from "../types";
 import { awsProvider } from "./aws";
 import { anthropicProvider } from "./anthropic";
-import { geminiProvider } from "./gemini";
+import { geminiProvider, googleCloudProvider } from "./gemini";
 import { elevenlabsProvider } from "./elevenlabs";
 
 /**
@@ -9,7 +9,13 @@ import { elevenlabsProvider } from "./elevenlabs";
  * (see ../types.ts), add it here, and add its secrets to the README.
  * The order here is the order of the cards and of the chart colours.
  */
-export const PROVIDERS: Provider[] = [awsProvider, anthropicProvider, geminiProvider, elevenlabsProvider];
+export const PROVIDERS: Provider[] = [
+  awsProvider,
+  googleCloudProvider,
+  anthropicProvider,
+  geminiProvider,
+  elevenlabsProvider,
+];
 
 export function getProvider(id: string): Provider | undefined {
   return PROVIDERS.find((p) => p.id === id);

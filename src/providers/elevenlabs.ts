@@ -28,6 +28,7 @@ interface CharacterStats {
 export const elevenlabsProvider: Provider = {
   id: "elevenlabs",
   name: "ElevenLabs",
+  category: "ai",
   schedule: "frequent",
   setup: {
     secrets: ["ELEVENLABS_API_KEY"],
@@ -40,9 +41,6 @@ export const elevenlabsProvider: Provider = {
     "The current plan's rate is applied to all history.",
     "Projects are API key names. Name each key after its project.",
   ],
-  isConfigured(env) {
-    return Boolean(env.ELEVENLABS_API_KEY);
-  },
   async fetchCosts(env, ctx): Promise<ProviderResult> {
     const headers = { "xi-api-key": env.ELEVENLABS_API_KEY!, accept: "application/json" };
     const sub = await fetchJson<Subscription>(`${API}/v1/user/subscription`, { headers }, "ElevenLabs subscription");

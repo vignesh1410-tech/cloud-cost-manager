@@ -1,115 +1,125 @@
 <!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex, nofollow">
-<meta name="color-scheme" content="light dark">
-<title>Cloud Cost Manager</title>
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<script src="/theme.js"></script>
-<link rel="stylesheet" href="/styles.css">
-<script src="/app.js" defer></script>
-</head>
-<body>
-<a class="skip-link" href="#main">Skip to content</a>
-<header class="topbar">
-  <div class="wrap topbar-inner">
-    <p class="brand"><span class="brand-mark" aria-hidden="true"></span>Cloud Cost Manager</p>
-    <div class="topbar-controls">
-      <div class="segmented" role="group" aria-label="Amounts">
-        <button type="button" data-basis="gross" aria-pressed="true">Before credits</button>
-        <button type="button" data-basis="net" aria-pressed="false">After credits</button>
-      </div>
-      <button type="button" class="btn btn-quiet" id="refresh">Refresh</button>
-      <button type="button" class="btn btn-quiet" id="theme" aria-label="Colour theme: system">System</button>
-      <form method="post" action="/logout" id="logout" hidden>
-        <button type="submit" class="btn btn-quiet">Sign out</button>
-      </form>
-    </div>
-  </div>
-</header>
-
-<main id="main" class="wrap">
-  <p class="status-line" id="status" role="status" aria-live="polite"></p>
-
-  <section class="summary" aria-labelledby="summary-title">
-    <h1 id="summary-title" class="visually-hidden">Spending summary</h1>
-    <div class="hero">
-      <p class="label" id="mtd-label">Spend this month</p>
-      <p class="hero-value" id="mtd-value">–</p>
-      <p class="hero-sub" id="mtd-sub"></p>
-    </div>
-    <dl class="stats">
-      <div class="stat">
-        <dt id="forecast-label">Forecast for this month</dt>
-        <dd id="forecast-value">–</dd>
-        <p class="stat-note" id="forecast-note"></p>
-      </div>
-      <div class="stat">
-        <dt id="lastmonth-label">Last month</dt>
-        <dd id="lastmonth-value">–</dd>
-        <p class="stat-note" id="lastmonth-note"></p>
-      </div>
-      <div class="stat">
-        <dt>Top project this month</dt>
-        <dd id="topproject-value">–</dd>
-        <p class="stat-note" id="topproject-note"></p>
-      </div>
-    </dl>
-  </section>
-
-  <section class="block" aria-labelledby="providers-title">
-    <div class="block-head">
-      <h2 id="providers-title">Providers this month</h2>
-    </div>
-    <div class="cards" id="cards"></div>
-  </section>
-
-  <section class="block" aria-labelledby="trend-title">
-    <div class="block-head">
-      <h2 id="trend-title">Cost over time</h2>
-      <div class="range" role="group" aria-label="Date range">
-        <div class="segmented" id="range-presets">
-          <button type="button" data-range="mtd" aria-pressed="false">This month</button>
-          <button type="button" data-range="lastmonth" aria-pressed="false">Last month</button>
-          <button type="button" data-range="30d" aria-pressed="true">30 days</button>
-          <button type="button" data-range="90d" aria-pressed="false">90 days</button>
-          <button type="button" data-range="12m" aria-pressed="false">12 months</button>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Cloud Cost Manager</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script src="/theme.js"></script>
+    <link rel="stylesheet" href="/styles.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="topbar">
+      <div class="wrap topbar-inner">
+        <div class="topbar-left">
+          <p class="brand"><span class="brand-mark" aria-hidden="true"></span>Cloud Cost Manager</p>
+          <nav class="tabs" aria-label="Pages">
+            <a href="/" aria-current="page">Dashboard</a>
+            <a href="/settings">Settings</a>
+          </nav>
         </div>
-        <div class="range-custom">
-          <label for="range-from">From</label>
-          <input type="date" id="range-from">
-          <label for="range-to">To</label>
-          <input type="date" id="range-to">
+        <div class="topbar-controls">
+          <div class="segmented" role="group" aria-label="Amounts">
+            <button type="button" data-basis="gross" aria-pressed="true">Before credits</button>
+            <button type="button" data-basis="net" aria-pressed="false">After credits</button>
+          </div>
+          <button type="button" class="btn btn-quiet" id="refresh">Refresh</button>
+          <button type="button" class="btn btn-quiet" id="theme" aria-label="Colour theme: system">System</button>
+          <form method="post" action="/logout" id="logout" hidden>
+            <button type="submit" class="btn btn-quiet">Sign out</button>
+          </form>
         </div>
       </div>
-    </div>
-    <div class="panel">
-      <div class="chart-head">
-        <p class="chart-total"><span id="range-total">–</span> <span class="muted" id="range-caption"></span></p>
-        <ul class="legend" id="legend" aria-label="Providers"></ul>
-      </div>
-      <div class="chart" id="chart"></div>
-      <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
-      <details class="table-view">
-        <summary>Show as table</summary>
-        <div class="table-scroll" id="chart-table"></div>
-      </details>
-    </div>
-  </section>
+    </header>
 
-  <section class="block" aria-labelledby="projects-title">
-    <div class="block-head">
-      <h2 id="projects-title">Cost per project</h2>
-      <p class="muted" id="projects-caption"></p>
-    </div>
-    <div class="panel table-scroll" id="projects-table"></div>
-  </section>
+    <main id="main" class="wrap">
+      <p class="status-line" id="status" role="status" aria-live="polite"></p>
 
-  <footer class="page-foot">
-    <p class="muted" id="foot-note">Amounts in US dollars. Data is cached and refreshed on a schedule: Claude, Gemini and ElevenLabs every 3 hours, AWS twice a day.</p>
-  </footer>
-</main>
-</body>
+      <section class="summary" aria-labelledby="summary-title">
+        <h1 id="summary-title" class="visually-hidden">Spending summary</h1>
+        <div class="hero">
+          <p class="label" id="mtd-label">Spend this month</p>
+          <p class="hero-value" id="mtd-value">–</p>
+          <p class="hero-sub" id="mtd-sub"></p>
+        </div>
+        <dl class="stats">
+          <div class="stat">
+            <dt id="forecast-label">Forecast for this month</dt>
+            <dd id="forecast-value">–</dd>
+            <p class="stat-note" id="forecast-note"></p>
+          </div>
+          <div class="stat">
+            <dt id="lastmonth-label">Last month</dt>
+            <dd id="lastmonth-value">–</dd>
+            <p class="stat-note" id="lastmonth-note"></p>
+          </div>
+          <div class="stat">
+            <dt>Top project this month</dt>
+            <dd id="topproject-value">–</dd>
+            <p class="stat-note" id="topproject-note"></p>
+          </div>
+        </dl>
+      </section>
+
+      <section class="block" aria-labelledby="providers-title">
+        <div class="block-head">
+          <h2 id="providers-title">Providers this month</h2>
+        </div>
+        <div class="cards" id="cards"></div>
+        <div class="not-connected" id="not-connected" hidden></div>
+      </section>
+
+      <section class="block" aria-labelledby="trend-title">
+        <div class="block-head">
+          <h2 id="trend-title">Cost over time</h2>
+          <div class="range" role="group" aria-label="Date range">
+            <div class="segmented" id="range-presets">
+              <button type="button" data-range="mtd" aria-pressed="false">This month</button>
+              <button type="button" data-range="lastmonth" aria-pressed="false">Last month</button>
+              <button type="button" data-range="30d" aria-pressed="true">30 days</button>
+              <button type="button" data-range="90d" aria-pressed="false">90 days</button>
+              <button type="button" data-range="12m" aria-pressed="false">12 months</button>
+            </div>
+            <div class="range-custom">
+              <label for="range-from">From</label>
+              <input type="date" id="range-from" />
+              <label for="range-to">To</label>
+              <input type="date" id="range-to" />
+            </div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="chart-head">
+            <p class="chart-total"><span id="range-total">–</span> <span class="muted" id="range-caption"></span></p>
+            <ul class="legend" id="legend" aria-label="Providers"></ul>
+          </div>
+          <div class="chart" id="chart"></div>
+          <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+          <details class="table-view">
+            <summary>Show as table</summary>
+            <div class="table-scroll" id="chart-table"></div>
+          </details>
+        </div>
+      </section>
+
+      <section class="block" aria-labelledby="projects-title">
+        <div class="block-head">
+          <h2 id="projects-title">Cost per project</h2>
+          <p class="muted" id="projects-caption"></p>
+        </div>
+        <div class="panel table-scroll" id="projects-table"></div>
+      </section>
+
+      <footer class="page-foot">
+        <p class="muted" id="foot-note">
+          Amounts in US dollars. Data is cached and refreshed on a schedule: Claude, Gemini and ElevenLabs every 3
+          hours, AWS twice a day.
+        </p>
+      </footer>
+    </main>
+  </body>
 </html>

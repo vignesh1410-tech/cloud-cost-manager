@@ -8,7 +8,8 @@ import {
 } from "./auth";
 import { loginPage, setupPage } from "./pages";
 import { PROVIDERS } from "./providers";
-import { readAll, readSnapshot, refreshWhere } from "./store";
+import { isConfigured, isEnabled, readSettings, secretValue, setProviderEnabled } from "./settings";
+import { readAll, readSnapshot, refreshProvider, refreshWhere } from "./store";
 
 /** Files that carry no cost data and are needed by the sign-in page. */
 const PUBLIC_ASSETS = new Set(["/styles.css", "/theme.js", "/favicon.svg"]);
@@ -36,7 +37,10 @@ function withHeaders(res: Response, extra: Record<string, string> = {}): Respons
 
 function html(body: string, status = 200, extra: Record<string, string> = {}): Response {
   return withHeaders(
-    new Response(body, { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } }),
+    new Response(body, {
+      status,
+      headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+    }),
     extra,
   );
 }
@@ -86,8 +90,60 @@ async function handleRefresh(request: Request, env: Env): Promise<Response> {
   return json({ providers: await readAll(env), generatedAt: new Date().toISOString() });
 }
 
+async function settingsList(env: Env) {
+  const settings = await readSettings(env);
+  const providers = await Promise.all(
+    PROVIDERS.map(async (p) => {
+      const configured = isConfigured(env, p);
+      const snap = configured ? await readSnapshot(env, p) : null;
+      return {
+        id: p.id,
+        name: p.name,
+        category: p.category,
+        enabled: isEnabled(settings, p),
+        configured,
+        status: !configured ? "not_connected" : snap ? snap.status : "pending",
+        message: snap?.status === "error" ? snap.message : undefined,
+        lastRefresh: snap?.status === "ok" ? snap.fetchedAt : undefined,
+        schedule: p.schedule,
+        // Only whether each secret is set. Values never leave the Worker.
+        secrets: [
+          ...p.setup.secrets.map((name) => ({ name, required: true, set: secretValue(env, name) !== undefined })),
+          ...(p.setup.optional ?? []).map((name) => ({
+            name,
+            required: false,
+            set: secretValue(env, name) !== undefined,
+          })),
+        ],
+        hint: p.setup.hint,
+        docs: p.setup.docs,
+        notes: p.notes,
+      };
+    }),
+  );
+  return { providers, updatedAt: settings.updatedAt, authMode: authMode(env) };
+}
+
+async function handleSettingsUpdate(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  if (request.headers.get("X-Requested-With") !== "ccm") return json({ error: "Bad request" }, 400);
+  let body: { id?: unknown; enabled?: unknown };
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: "Invalid JSON" }, 400);
+  }
+  const p = PROVIDERS.find((x) => x.id === body.id);
+  if (!p || typeof body.enabled !== "boolean") return json({ error: "Unknown provider or bad value" }, 400);
+  await setProviderEnabled(env, p.id, body.enabled);
+  // Switching on a connected free provider that has no data yet: fetch it now in the background.
+  if (body.enabled && p.schedule === "frequent" && isConfigured(env, p) && !(await readSnapshot(env, p))) {
+    ctx.waitUntil(refreshProvider(env, p).then(() => undefined));
+  }
+  return json(await settingsList(env));
+}
+
 export default {
-  async fetch(request, env): Promise<Response> {
+  async fetch(request, env, ctx): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
 
@@ -113,6 +169,8 @@ export default {
       return json({ providers: await readAll(env), generatedAt: new Date().toISOString(), authMode: mode });
     }
     if (path === "/api/refresh" && request.method === "POST") return handleRefresh(request, env);
+    if (path === "/api/settings" && request.method === "GET") return json(await settingsList(env));
+    if (path === "/api/settings" && request.method === "POST") return handleSettingsUpdate(request, env, ctx);
     if (path.startsWith("/api/")) return json({ error: "Not found" }, 404);
 
     const asset = await env.ASSETS.fetch(request);
@@ -123,19 +181,27 @@ export default {
     const awsRun = controller.cron === env.AWS_CRON;
     // Bootstrap: a paid provider that has never been fetched (new deploy or new secrets)
     // also runs on the frequent cron once, so the dashboard does not wait up to 12 hours.
+    const settings = await readSettings(env);
     const neverFetched = new Set<string>();
     if (!awsRun) {
-      for (const p of PROVIDERS.filter((x) => x.schedule === "aws" && x.isConfigured(env))) {
+      const paid = PROVIDERS.filter((x) => x.schedule === "aws" && isEnabled(settings, x) && isConfigured(env, x));
+      for (const p of paid) {
         const snap = await readSnapshot(env, p);
         if (!snap || snap.status === "not_connected") neverFetched.add(p.id);
       }
     }
     ctx.waitUntil(
-      refreshWhere(env, (p) =>
-        awsRun ? p.schedule === "aws" : p.schedule === "frequent" || neverFetched.has(p.id),
+      refreshWhere(
+        env,
+        (p) => (awsRun ? p.schedule === "aws" : p.schedule === "frequent" || neverFetched.has(p.id)),
+        settings,
       ).then((snaps) => {
         console.log(
-          JSON.stringify({ msg: "scheduled refresh", cron: controller.cron, result: snaps.map((s) => [s.id, s.status]) }),
+          JSON.stringify({
+            msg: "scheduled refresh",
+            cron: controller.cron,
+            result: snaps.map((s) => [s.id, s.status]),
+          }),
         );
       }),
     );
