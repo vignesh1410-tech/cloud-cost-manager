@@ -407,6 +407,7 @@ main {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--sp-4);
+  align-items: start;
 }
 .card {
   background: var(--surface);
@@ -939,6 +940,9 @@ main {
   }
   .range .segmented {
     overflow-x: auto;
+  }
+  .topbar {
+    position: static;
   }
   .topbar-controls .segmented {
     order: -1;

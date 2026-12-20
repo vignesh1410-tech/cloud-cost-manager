@@ -25,9 +25,11 @@ interface CeResponse {
 
 type Granularity = "DAILY" | "MONTHLY";
 
-const EXCLUDE_CREDITS = {
-  Not: { Dimensions: { Key: "RECORD_TYPE", Values: ["Credit", "Refund"] } },
-};
+const CREDIT_TYPES = { Dimensions: { Key: "RECORD_TYPE", Values: ["Credit", "Refund"] } };
+const USAGE_ONLY = { Not: CREDIT_TYPES };
+const CREDITS_ONLY = CREDIT_TYPES;
+/** Credits carry no Project tag, so they get their own line instead of a negative "Unassigned". */
+export const CREDITS_PROJECT = "Credits and refunds";
 
 async function getCostAndUsage(
   client: AwsClient,
@@ -35,7 +37,7 @@ async function getCostAndUsage(
   granularity: Granularity,
   start: string,
   end: string,
-  excludeCredits: boolean,
+  filter: typeof USAGE_ONLY | typeof CREDITS_ONLY,
 ): Promise<CeResult[]> {
   const results: CeResult[] = [];
   let token: string | undefined;
@@ -48,8 +50,8 @@ async function getCostAndUsage(
         { Type: "TAG", Key: tagKey },
         { Type: "DIMENSION", Key: "SERVICE" },
       ],
+      Filter: filter,
     };
-    if (excludeCredits) body.Filter = EXCLUDE_CREDITS;
     if (token) body.NextPageToken = token;
     const res = await client.fetch(CE_ENDPOINT, {
       method: "POST",
@@ -78,32 +80,33 @@ async function getCostAndUsage(
 }
 
 function toRows(
-  gross: CeResult[],
-  net: CeResult[],
+  usage: CeResult[],
+  credits: CeResult[],
   tagKey: string,
   granularity: Granularity,
   ctx: FetchContext,
 ): CostRow[] {
   const rows = new Map<string, CostRow>();
-  const add = (results: CeResult[], field: "gross" | "net") => {
+  const add = (results: CeResult[], isCredit: boolean) => {
     for (const period of results) {
       const date = granularity === "DAILY" ? period.TimePeriod.Start : period.TimePeriod.Start.slice(0, 7);
       for (const g of period.Groups) {
         const [tag = "", service = "Other"] = g.Keys;
-        // Tag keys come back as "Project$value"; "Project$" means untagged.
-        const raw = tag.startsWith(`${tagKey}$`) ? tag.slice(tagKey.length + 1) : tag;
-        const project = ctx.project(raw);
         const amount = Number.parseFloat(g.Metrics.UnblendedCost?.Amount ?? "0");
         if (!Number.isFinite(amount) || amount === 0) continue;
+        // Tag keys come back as "Project$value"; "Project$" means untagged.
+        const raw = tag.startsWith(`${tagKey}$`) ? tag.slice(tagKey.length + 1) : tag;
+        const project = isCredit && !raw ? CREDITS_PROJECT : ctx.project(raw);
         const key = `${date}|${project}|${service}`;
         const row = rows.get(key) ?? { date, project, service, gross: 0, net: 0 };
-        row[field] += amount;
+        if (!isCredit) row.gross += amount;
+        row.net += amount;
         rows.set(key, row);
       }
     }
   };
-  add(gross, "gross");
-  add(net, "net");
+  add(usage, false);
+  add(credits, true);
   return [...rows.values()].map((r) => ({ ...r, gross: money(r.gross), net: money(r.net) }));
 }
 
@@ -118,7 +121,7 @@ export const awsProvider: Provider = {
   },
   notes: [
     "Per-project cost uses the Project cost allocation tag. AWS tracks tag costs only from the day the tag was activated.",
-    "Before credits excludes the Credit and Refund record types. After credits is what AWS bills.",
+    "Before credits excludes the Credit and Refund record types. After credits is what AWS bills. Credits carry no Project tag, so they show as their own line.",
     "Cost Explorer data lags by up to 24 hours. Refreshed twice a day ($0.01 per API request).",
   ],
   isConfigured(env) {
@@ -137,17 +140,17 @@ export const awsProvider: Provider = {
     const dailyFrom = isoDay(addDays(today, -intVar(env.AWS_DAILY_DAYS, 92)));
     const monthlyFrom = isoDay(startOfUtcMonth(today, -12));
 
-    const [dGross, dNet, mGross, mNet] = await Promise.all([
-      getCostAndUsage(client, tagKey, "DAILY", dailyFrom, end, true),
-      getCostAndUsage(client, tagKey, "DAILY", dailyFrom, end, false),
-      getCostAndUsage(client, tagKey, "MONTHLY", monthlyFrom, end, true),
-      getCostAndUsage(client, tagKey, "MONTHLY", monthlyFrom, end, false),
+    const [dUsage, dCredits, mUsage, mCredits] = await Promise.all([
+      getCostAndUsage(client, tagKey, "DAILY", dailyFrom, end, USAGE_ONLY),
+      getCostAndUsage(client, tagKey, "DAILY", dailyFrom, end, CREDITS_ONLY),
+      getCostAndUsage(client, tagKey, "MONTHLY", monthlyFrom, end, USAGE_ONLY),
+      getCostAndUsage(client, tagKey, "MONTHLY", monthlyFrom, end, CREDITS_ONLY),
     ]);
 
     return {
-      daily: toRows(dGross, dNet, tagKey, "DAILY", ctx),
+      daily: toRows(dUsage, dCredits, tagKey, "DAILY", ctx),
       dailyFrom,
-      monthly: toRows(mGross, mNet, tagKey, "MONTHLY", ctx),
+      monthly: toRows(mUsage, mCredits, tagKey, "MONTHLY", ctx),
     };
   },
 };

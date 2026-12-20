@@ -16,6 +16,9 @@ export async function readSnapshot(env: Env, p: Provider): Promise<ProviderSnaps
 export async function refreshProvider(env: Env, p: Provider, now = new Date()): Promise<ProviderSnapshot> {
   const fetchedAt = now.toISOString();
   if (!p.isConfigured(env)) {
+    // Nothing to fetch. Write only when the state changes, to stay within KV write limits.
+    const previous = await readSnapshot(env, p);
+    if (previous?.status === "not_connected") return previous;
     const snap: ProviderSnapshot = { ...baseSnapshot(p), status: "not_connected", fetchedAt };
     await env.CACHE.put(KEY(p.id), JSON.stringify(snap));
     return snap;
