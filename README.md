@@ -9,7 +9,7 @@ until its secrets are set.
 
 | Provider | Source | Project = | Refresh |
 |---|---|---|---|
-| AWS | Cost Explorer `GetCostAndUsage`, by the `Project` cost allocation tag and service | `Project` tag | 12 h |
+| AWS | Cost Explorer `GetCostAndUsage`, by a Cost Category (`AWS_COST_CATEGORY`, default `Product`) or the `Project` tag, and service | category value or tag | 12 h |
 | Google Cloud | Cloud Billing export in BigQuery, all services except Gemini | `project` label, else project ID | 3 h |
 | Azure | Cost Management Query API (actual cost), one subscription | `Project` tag | 12 h |
 | Cloudflare | Billable usage API (pay-as-you-go), current billing period | zone name | 3 h |
@@ -169,6 +169,13 @@ The first refresh of each connected provider runs within 10 minutes.
    ```
 
 "Before credits" excludes the `Credit` and `Refund` record types. "After credits" is what AWS bills.
+
+**Grouping.** With `AWS_COST_CATEGORY` set in `wrangler.jsonc` (this deployment: `Product`), projects are the
+values of that AWS Cost Category, whose rules can match tags, regions and services; costs no rule matches go to
+the category's default value (here *Shared*). Remove the variable to group by the `AWS_PROJECT_TAG` tag instead.
+Credits always show as their own *Credits and refunds* line. A new or changed category can take up to 24 hours
+to recompute history, so figures may shift during that time. `ce:GetCostAndUsage` (in `ce:Get*`) covers
+cost-category grouping; the IAM user needs nothing more.
 
 ### Claude API (Anthropic)
 

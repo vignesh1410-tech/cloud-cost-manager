@@ -19,6 +19,7 @@ export const GUIDES: Record<string, Guide> = {
   aws: {
     steps: [
       "In the AWS Billing console, open Cost allocation tags and activate your project tag (default name: Project). Tag values appear in Cost Explorer within 24 hours, for usage from that point on.",
+      "Optional: create a Cost Category (for example Product) whose rules map tags, regions and services to projects, and set AWS_COST_CATEGORY to its name in wrangler.jsonc. Costs no rule matches go to the category's default value.",
       "In IAM, create a user for this dashboard only, with no console access and one inline policy that allows ce:Get* and ce:List* on all resources. Nothing else.",
       "Create an access key for that user (use case: application running outside AWS).",
       PUT("npx wrangler secret put AWS_ACCESS_KEY_ID, then npx wrangler secret put AWS_SECRET_ACCESS_KEY."),

@@ -341,7 +341,7 @@
       if (t) toggle(t.dataset.toggle, t);
       const addRule = e.target.closest("#add-rule");
       if (addRule) {
-        const source = state.projects.includes("Unassigned") ? "Unassigned" : "";
+        const source = ["Shared", "Unassigned"].find((n) => state.projects.includes(n)) || "";
         state.rules.push(fromStored([{ source, provider: "*", method: "proportional" }])[0]);
         renderRules();
         document.getElementById(`src-${state.rules.length - 1}`).focus();

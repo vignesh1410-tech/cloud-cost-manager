@@ -28,12 +28,18 @@ type Granularity = "DAILY" | "MONTHLY";
 const CREDIT_TYPES = { Dimensions: { Key: "RECORD_TYPE", Values: ["Credit", "Refund"] } };
 const USAGE_ONLY = { Not: CREDIT_TYPES };
 const CREDITS_ONLY = CREDIT_TYPES;
-/** Credits carry no Project tag, so they get their own line instead of a negative "Unassigned". */
+/** Credits carry no project, so they get their own line instead of a negative "Unassigned". */
 export const CREDITS_PROJECT = "Credits and refunds";
+
+/** Group by a Cost Category (AWS_COST_CATEGORY) when set, else by a cost allocation tag. */
+interface Grouping {
+  type: "COST_CATEGORY" | "TAG";
+  key: string;
+}
 
 async function getCostAndUsage(
   client: AwsClient,
-  tagKey: string,
+  grouping: Grouping,
   granularity: Granularity,
   start: string,
   end: string,
@@ -47,7 +53,7 @@ async function getCostAndUsage(
       Granularity: granularity,
       Metrics: ["UnblendedCost"],
       GroupBy: [
-        { Type: "TAG", Key: tagKey },
+        { Type: grouping.type, Key: grouping.key },
         { Type: "DIMENSION", Key: "SERVICE" },
       ],
       Filter: filter,
@@ -82,7 +88,7 @@ async function getCostAndUsage(
 function toRows(
   usage: CeResult[],
   credits: CeResult[],
-  tagKey: string,
+  grouping: Grouping,
   granularity: Granularity,
   ctx: FetchContext,
 ): CostRow[] {
@@ -91,12 +97,15 @@ function toRows(
     for (const period of results) {
       const date = granularity === "DAILY" ? period.TimePeriod.Start : period.TimePeriod.Start.slice(0, 7);
       for (const g of period.Groups) {
-        const [tag = "", service = "Other"] = g.Keys;
+        const [group = "", service = "Other"] = g.Keys;
         const amount = Number.parseFloat(g.Metrics.UnblendedCost?.Amount ?? "0");
         if (!Number.isFinite(amount) || amount === 0) continue;
-        // Tag keys come back as "Project$value"; "Project$" means untagged.
-        const raw = tag.startsWith(`${tagKey}$`) ? tag.slice(tagKey.length + 1) : tag;
-        const project = isCredit && !raw ? CREDITS_PROJECT : ctx.project(raw);
+        // Keys come back as "Project$value" (tag) or "Product$value" (cost category); an empty value
+        // means untagged or uncategorised.
+        const raw = group.startsWith(`${grouping.key}$`) ? group.slice(grouping.key.length + 1) : group;
+        // A cost category puts credits in its default value (for example "Shared"); keep them on
+        // their own line in both modes.
+        const project = isCredit && (!raw || grouping.type === "COST_CATEGORY") ? CREDITS_PROJECT : ctx.project(raw);
         const key = `${date}|${project}|${service}`;
         const row = rows.get(key) ?? { date, project, service, gross: 0, net: 0 };
         if (!isCredit) row.gross += amount;
@@ -121,8 +130,8 @@ export const awsProvider: Provider = {
     docs: "https://docs.aws.amazon.com/cost-management/latest/userguide/ce-api.html",
   },
   notes: [
-    "Per-project cost uses the Project cost allocation tag. AWS tracks tag costs only from the day the tag was activated.",
-    "Before credits excludes the Credit and Refund record types. After credits is what AWS bills. Credits carry no Project tag, so they show as their own line.",
+    "Projects come from the AWS Cost Category named in AWS_COST_CATEGORY (its rules assign tags, regions and services to products; anything else goes to its default value). Without it, they come from the Project cost allocation tag.",
+    "Before credits excludes the Credit and Refund record types. After credits is what AWS bills. Credits show as their own line.",
     "Cost Explorer data lags by up to 24 hours. Refreshed twice a day ($0.01 per API request).",
   ],
   async fetchCosts(env, ctx): Promise<ProviderResult> {
@@ -132,23 +141,26 @@ export const awsProvider: Provider = {
       service: "ce",
       region: "us-east-1",
     });
-    const tagKey = env.AWS_PROJECT_TAG || "Project";
+    const category = env.AWS_COST_CATEGORY?.trim();
+    const grouping: Grouping = category
+      ? { type: "COST_CATEGORY", key: category }
+      : { type: "TAG", key: env.AWS_PROJECT_TAG || "Project" };
     const today = startOfUtcDay(ctx.now);
     const end = isoDay(addDays(today, 1)); // End is exclusive; include today.
     const dailyFrom = isoDay(addDays(today, -intVar(env.AWS_DAILY_DAYS, 92)));
     const monthlyFrom = isoDay(startOfUtcMonth(today, -12));
 
     const [dUsage, dCredits, mUsage, mCredits] = await Promise.all([
-      getCostAndUsage(client, tagKey, "DAILY", dailyFrom, end, USAGE_ONLY),
-      getCostAndUsage(client, tagKey, "DAILY", dailyFrom, end, CREDITS_ONLY),
-      getCostAndUsage(client, tagKey, "MONTHLY", monthlyFrom, end, USAGE_ONLY),
-      getCostAndUsage(client, tagKey, "MONTHLY", monthlyFrom, end, CREDITS_ONLY),
+      getCostAndUsage(client, grouping, "DAILY", dailyFrom, end, USAGE_ONLY),
+      getCostAndUsage(client, grouping, "DAILY", dailyFrom, end, CREDITS_ONLY),
+      getCostAndUsage(client, grouping, "MONTHLY", monthlyFrom, end, USAGE_ONLY),
+      getCostAndUsage(client, grouping, "MONTHLY", monthlyFrom, end, CREDITS_ONLY),
     ]);
 
     return {
-      daily: toRows(dUsage, dCredits, tagKey, "DAILY", ctx),
+      daily: toRows(dUsage, dCredits, grouping, "DAILY", ctx),
       dailyFrom,
-      monthly: toRows(mUsage, mCredits, tagKey, "MONTHLY", ctx),
+      monthly: toRows(mUsage, mCredits, grouping, "MONTHLY", ctx),
     };
   },
 };

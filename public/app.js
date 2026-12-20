@@ -120,7 +120,8 @@
     [...totals]
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       .forEach(([name]) => {
-        if (name === "Unassigned") projectSlotOf.set(name, 0);
+        // Unassigned (no project) and Shared (AWS cost category default) are not projects: gray.
+        if (name === "Unassigned" || name === "Shared") projectSlotOf.set(name, 0);
         else projectSlotOf.set(name, n < MAX_SLOTS ? ++n : 0);
       });
   }

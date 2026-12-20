@@ -25,6 +25,8 @@
 
   // Non-secret settings. Secrets are set with `wrangler secret put` (see README).
   "vars": {
+    // AWS projects come from this Cost Category; remove it to group by the AWS_PROJECT_TAG tag instead.
+    "AWS_COST_CATEGORY": "Product",
     "AWS_PROJECT_TAG": "Project",
     "AWS_DAILY_DAYS": "92",
     "HISTORY_DAYS": "365"
