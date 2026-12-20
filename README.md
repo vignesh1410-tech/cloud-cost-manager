@@ -3,14 +3,34 @@
 A private dashboard that shows what each cloud and AI API provider costs, broken down per project.
 It runs as one Cloudflare Worker with static assets on a `*.workers.dev` address.
 
-Providers in v1:
+Supported providers (17). Each one is switched on or off on the **Settings** page and stays "Not connected"
+until its secrets are set.
 
 | Provider | Source | Project = | Refresh |
 |---|---|---|---|
-| AWS | Cost Explorer `GetCostAndUsage`, grouped by the `Project` cost allocation tag and by service | value of the `Project` tag | twice a day |
-| Claude API | Admin API, `GET /v1/organizations/analytics/cost`, by workspace and model | workspace name | every 3 hours |
-| Gemini API | Cloud Billing export in BigQuery | `project` label on the Google Cloud project, else the project ID | every 3 hours |
-| ElevenLabs | `GET /v1/user/subscription` and `GET /v1/usage/character-stats`, by API key | API key name | every 3 hours |
+| AWS | Cost Explorer `GetCostAndUsage`, by the `Project` cost allocation tag and service | `Project` tag | 12 h |
+| Google Cloud | Cloud Billing export in BigQuery, all services except Gemini | `project` label, else project ID | 3 h |
+| Azure | Cost Management Query API (actual cost), one subscription | `Project` tag | 12 h |
+| Cloudflare | Billable usage API (pay-as-you-go), current billing period | zone name | 3 h |
+| DigitalOcean | Invoices and the invoice preview (monthly only) | DigitalOcean project | 3 h |
+| Akamai Cloud (Linode) | Invoice items and uninvoiced balance (monthly only) | one project | 3 h |
+| Claude API | Admin API `GET /v1/organizations/analytics/cost`, by workspace and model | workspace | 3 h |
+| OpenAI API | Admin API `GET /v1/organization/costs`, by project and line item | OpenAI project | 3 h |
+| Gemini API | Cloud Billing export in BigQuery, Gemini services only | `project` label, else project ID | 3 h |
+| OpenRouter | `GET /api/v1/activity` (last 30 days only) and `/credits` | one project | 3 h |
+| ElevenLabs | Subscription and character stats, by API key | API key name | 3 h |
+| Deepgram | Billing breakdown, by line item | Deepgram project | 3 h |
+| Together AI | Organization billing usage, by product | Together project ID | 3 h |
+| Vercel | Billing charges API (FOCUS) | Vercel project | 3 h |
+| GitHub | Enhanced billing usage (Actions, Packages, Codespaces, Copilot, storage) | repository | 3 h |
+| MongoDB Atlas | Pending and recent invoices, line items | Atlas project | 3 h |
+| Twilio | Usage Records, daily `totalprice` plus top-level products | one project | 3 h |
+
+**Checked and left out, because they have no API that reports cost** (as of December 2026): Netlify,
+Render, Fly.io, Hetzner Cloud (list prices only), Cohere, Perplexity (API spend), Replicate and AssemblyAI.
+Supabase and Groq report usage units only, without money. Mistral reports cost only on Enterprise plans,
+monthly. xAI and Fireworks AI have billing APIs whose amount fields could not be confirmed in their docs;
+they can be added once tested against a real account.
 
 The dashboard shows month-to-date spend, a run-rate forecast, a card per provider (projects, then
 services inside each project), a stacked chart over time with a date range picker, and a project-by-provider
@@ -19,16 +39,25 @@ table. Every amount can be shown before or after credits.
 ## How it works
 
 ```
-Cron Triggers ──► Worker scheduled() ──► provider APIs ──► KV (one snapshot per provider)
+Cron (every 10 min) ──► Worker scheduled() ──► one due provider's API ──► KV (one snapshot per provider)
 Browser ──► Worker fetch() ──► sign-in check ──► /api/data reads KV ──► dashboard (public/)
 ```
 
 - Provider responses are cached in Workers KV. Page loads never call a provider.
 - AWS Cost Explorer costs $0.01 per request. One AWS refresh makes 4 requests (daily and monthly,
   before and after credits), plus one per extra page: about $2.50 a month at two refreshes a day.
-- The **Refresh** button re-fetches the free providers, at most once every 5 minutes. It re-fetches AWS
-  only when the AWS data is older than 11 hours.
-- A provider without its secrets shows a "Not connected" card with the commands to connect it.
+- Every 10 minutes the cron refreshes the **one** provider that has waited longest, if any is due: most
+  providers every 3 hours, AWS and Azure every 12 hours. One provider per run keeps each invocation under
+  the Workers Free plan's limit of 50 outgoing requests (some providers need about 15). A run with nothing
+  due reads KV and makes no provider calls.
+- The **Refresh** button asks the Worker which providers may be fetched now, then refreshes them one
+  request at a time. A provider is fetched again by hand at most every 5 minutes; AWS and Azure only when
+  their data is older than 11 hours.
+- **Settings** (`/settings`, behind the same sign-in) switches each provider on or off. The state is stored
+  in KV. A switched-off provider is hidden from the dashboard and never called. The page lists each
+  provider's secrets and whether each is set; it never shows or accepts a value.
+- Providers that bill by month (DigitalOcean, Linode) count in month-to-date, the cards and 12-month views;
+  daily chart ranges leave them out and say so.
 - A failed refresh keeps the last good data and shows the error on the card.
 
 ## Security
@@ -156,6 +185,37 @@ ElevenLabs bills a flat monthly plan with a credit allowance. The dashboard valu
 plan price ÷ credit allowance, so the cost shown is the share of the plan used. The current plan's rate is
 applied to all history. Projects are API key names: create one key per project and name it after the project.
 
+### Other providers
+
+Set the secrets with `npx wrangler secret put <NAME>`. The Settings page shows the same list and a hint for
+each provider. Use read-only or billing-only credentials wherever the provider offers them.
+
+| Provider | Secrets | Credential to create |
+|---|---|---|
+| Azure | `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_SUBSCRIPTION_ID` | app registration with **Cost Management Reader** on the subscription |
+| Cloudflare | `CLOUDFLARE_BILLING_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | API token with **Billing Read** |
+| DigitalOcean | `DIGITALOCEAN_TOKEN` | personal access token with billing read scope |
+| Akamai Cloud (Linode) | `LINODE_TOKEN` (optional `LINODE_PROJECT`) | personal access token, **Account read-only** |
+| OpenAI API | `OPENAI_ADMIN_KEY` | Admin key (organization settings); project keys do not work |
+| OpenRouter | `OPENROUTER_MANAGEMENT_KEY` (optional `OPENROUTER_PROJECT`) | management key; normal API keys cannot read activity |
+| Deepgram | `DEEPGRAM_API_KEY` | key with billing access (Owner or Admin) |
+| Together AI | `TOGETHER_ORG_API_KEY` | organization-scoped key; project keys get 403 |
+| Vercel | `VERCEL_TOKEN`, `VERCEL_TEAM_ID` | token of a member with the Billing or Viewer role |
+| GitHub | `GITHUB_BILLING_TOKEN` and `GITHUB_BILLING_USER` or `GITHUB_BILLING_ORG` | fine-grained token: Plan read (user) or Administration read (organization) |
+| MongoDB Atlas | `ATLAS_CLIENT_ID`, `ATLAS_CLIENT_SECRET`, `ATLAS_ORG_ID` | organization service account with **Organization Billing Viewer** |
+| Twilio | `TWILIO_ACCOUNT_SID`, `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET` (optional `TWILIO_PROJECT`) | Standard API key |
+
+Limits worth knowing:
+
+- **Azure**: amounts are in the subscription's billing currency and are not converted; the card says so when
+  that is not US dollars. Microsoft asks for at most one query a day per scope, so Azure refreshes every 12 hours.
+- **Cloudflare**: the current billing period only; fixed plan fees are not included.
+- **DigitalOcean, Linode**: whole months only. Linode's current month is one total (network transfer excluded).
+- **OpenRouter**: the API keeps the last 30 completed days only.
+- **GitHub**: metered usage only; fixed seat prices are not included.
+- **Twilio, OpenRouter, Linode**: the whole account is one project, named by the optional `*_PROJECT` value.
+- **Together AI**: projects are IDs; name them with `PROJECT_ALIASES`.
+
 ### Project names across providers
 
 Project names are matched across providers after removing case and punctuation, so `PenaltyPro`,
@@ -182,23 +242,26 @@ npx wrangler dev
 ```
 
 Local KV starts empty. To test the scheduled refresh locally, run `npx wrangler dev --test-scheduled`
-and open `http://localhost:8787/__scheduled?cron=0+*/3+*+*+*` (needs provider secrets in `.dev.vars`).
+and open `http://localhost:8787/__scheduled?cron=*/10+*+*+*+*` (needs provider secrets in `.dev.vars`).
 
 ## Adding a provider
 
 1. Create `src/providers/<name>.ts` that implements `Provider` from `src/types.ts`. `fetchCosts` returns
-   daily `CostRow`s (`date`, `project`, `service`, `gross`, `net`) and optional monthly rows.
-2. Add it to `PROVIDERS` in `src/providers/index.ts` and its secrets to `src/secrets.d.ts`.
-3. Add a series colour `--s-<id>` for light and dark mode in `public/styles.css` (next categorical slot).
-4. Document its secrets here.
+   daily `CostRow`s (`date`, `project`, `service`, `gross`, `net`), or monthly rows with `monthlyOnly: true`.
+   Read secrets with `secretValue(env, "NAME")` and list them in `setup.secrets` (required) and
+   `setup.optional`. Keep one refresh under about 40 outgoing requests (Free plan limit: 50).
+2. Add it to `PROVIDERS` in `src/providers/index.ts`, in its category. Colours follow connected providers
+   in that order (six categorical slots, then "Other").
+3. Document its secrets here.
 
 ## Project layout
 
 ```
 src/index.ts             routes, sign-in check, cron handler
 src/auth.ts              Cloudflare Access JWT check and password sessions
-src/store.ts             KV snapshots, refresh logic
+src/store.ts             KV snapshots, refresh schedule (dueProviders)
+src/settings.ts          provider on/off switches (KV), secret checks
 src/providers/*.ts       one module per provider
-public/                  dashboard (HTML, CSS, JS; no build step)
+public/                  dashboard and settings page (HTML, CSS, JS; no build step)
 wrangler.jsonc           Worker, KV, cron and asset config
 ```

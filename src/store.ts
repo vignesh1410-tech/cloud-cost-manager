@@ -31,9 +31,11 @@ export async function refreshProvider(env: Env, p: Provider, now = new Date()): 
       ...baseSnapshot(p),
       status: "ok",
       fetchedAt,
+      attemptedAt: fetchedAt,
       daily: result.daily,
       dailyFrom: result.dailyFrom,
       monthly: result.monthly,
+      monthlyOnly: result.monthlyOnly,
       notes: [...p.notes, ...(result.notes ?? [])],
       extra: result.extra,
     };
@@ -51,6 +53,7 @@ export async function refreshProvider(env: Env, p: Provider, now = new Date()): 
       status: "error",
       message,
       fetchedAt: previous?.fetchedAt ?? fetchedAt,
+      attemptedAt: fetchedAt,
       notes: [...p.notes],
       setup: p.setup,
     } as ProviderSnapshot;
@@ -59,18 +62,38 @@ export async function refreshProvider(env: Env, p: Provider, now = new Date()): 
   }
 }
 
+const HOUR = 3600_000;
+/** How often the cron refreshes a provider. A little under the nominal interval absorbs cron jitter. */
+const CRON_INTERVAL_MS = { frequent: 3 * HOUR - 10 * 60_000, twice_daily: 12 * HOUR - 15 * 60_000 } as const;
+/** How soon a manual refresh may fetch a provider again. AWS Cost Explorer charges per request. */
+const MANUAL_INTERVAL_MS = { frequent: 5 * 60_000, twice_daily: 11 * HOUR } as const;
+
+function lastAttempt(snap: ProviderSnapshot | null): number {
+  if (!snap || snap.status === "not_connected") return 0;
+  return new Date(snap.attemptedAt ?? snap.fetchedAt).getTime();
+}
+
 /**
- * Refreshes providers that pass the filter, are switched on and have their secrets.
- * Providers run in parallel; each one handles its own errors.
+ * Switched-on, connected providers whose last attempt is older than their interval, the
+ * longest-waiting first. The caller refreshes them one per Worker invocation: on the Free
+ * plan an invocation may make only 50 outgoing requests, and some providers need 15.
  */
-export async function refreshWhere(
+export async function dueProviders(
   env: Env,
-  filter: (p: Provider) => boolean,
+  mode: "cron" | "manual",
+  now = Date.now(),
   settings?: Settings,
-): Promise<ProviderSnapshot[]> {
+): Promise<Provider[]> {
   const s = settings ?? (await readSettings(env));
-  const due = PROVIDERS.filter((p) => filter(p) && isEnabled(s, p) && isConfigured(env, p));
-  return Promise.all(due.map((p) => refreshProvider(env, p)));
+  const intervals = mode === "cron" ? CRON_INTERVAL_MS : MANUAL_INTERVAL_MS;
+  const candidates = PROVIDERS.filter((p) => isEnabled(s, p) && isConfigured(env, p));
+  const withAge = await Promise.all(
+    candidates.map(async (p) => ({ p, last: lastAttempt(await readSnapshot(env, p)) })),
+  );
+  return withAge
+    .filter(({ p, last }) => now - last >= intervals[p.schedule])
+    .sort((a, b) => a.last - b.last)
+    .map(({ p }) => p);
 }
 
 /** Snapshots of every switched-on provider, for the dashboard. */

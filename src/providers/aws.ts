@@ -114,7 +114,7 @@ export const awsProvider: Provider = {
   id: "aws",
   name: "AWS",
   category: "cloud",
-  schedule: "aws",
+  schedule: "twice_daily",
   setup: {
     secrets: ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"],
     hint: "Create an IAM user with only ce:Get* and ce:List*, then store its access key as two Worker secrets.",

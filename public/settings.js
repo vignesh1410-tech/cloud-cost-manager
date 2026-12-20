@@ -56,7 +56,7 @@
       .join("\n");
     const meta = [];
     if (p.lastRefresh) meta.push(`Updated ${ago(p.lastRefresh)}`);
-    meta.push(p.schedule === "aws" ? "Refreshed twice a day (paid API)" : "Refreshed every 3 hours");
+    meta.push(p.schedule === "twice_daily" ? "Refreshed every 12 hours" : "Refreshed every 3 hours");
     const open = state.open.has(p.id) ? " open" : "";
     return `<li class="prov ${p.enabled ? "" : "is-off"}" data-id="${esc(p.id)}">
       <div class="prov-main">

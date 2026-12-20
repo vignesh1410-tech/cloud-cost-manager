@@ -126,13 +126,35 @@
     return dailyIn(p, from, monthEnd(from));
   }
 
+  /**
+   * This month's rows. Monthly-only providers (DigitalOcean, Linode) have one row per project
+   * and service for the month, dated YYYY-MM, instead of daily rows.
+   */
+  function currentRows(p, mStart, today) {
+    if (p.monthlyOnly) return (p.monthly || []).filter((r) => r.date === mStart.slice(0, 7));
+    return dailyIn(p, mStart, today);
+  }
+  /**
+   * Run-rate forecast for the month. Daily rows use completed days only (today is partial);
+   * a monthly-only total covers the month so far, today included.
+   */
+  function forecastOf(rows, today) {
+    const day = Number(today.slice(8, 10));
+    const days = Number(monthEnd(today).slice(8, 10));
+    const daily = rows.filter((r) => r.date.length === 10);
+    const monthly = sum(rows.filter((r) => r.date.length === 7));
+    if (day <= 1 && daily.length) return null;
+    const fromDaily = day > 1 ? (sum(daily.filter((r) => r.date < today)) / (day - 1)) * days : 0;
+    return fromDaily + (monthly / day) * days;
+  }
+
   // ---------- summary ----------
 
   function renderSummary() {
     const today = todayStr();
     const mStart = monthStart(today);
     const providers = withData();
-    const mtdRows = providers.flatMap((p) => dailyIn(p, mStart, today));
+    const mtdRows = providers.flatMap((p) => currentRows(p, mStart, today));
     const mtd = sum(mtdRows);
     const other = sum(mtdRows, (r) => (state.basis === "net" ? r.gross : r.net));
     const monthName = fmtMonthLong(today);
@@ -147,11 +169,13 @@
     const dayOfMonth = Number(today.slice(8, 10));
     const daysInMonth = Number(monthEnd(today).slice(8, 10));
     $("#forecast-label").textContent = `Forecast for ${monthName}`;
-    if (dayOfMonth > 1 && providers.length) {
-      const done = sum(mtdRows.filter((r) => r.date < today));
-      const forecast = (done / (dayOfMonth - 1)) * daysInMonth;
+    const forecast = providers.length ? forecastOf(mtdRows, today) : null;
+    if (forecast != null) {
       $("#forecast-value").textContent = money(forecast);
-      $("#forecast-note").textContent = `Daily average of the first ${dayOfMonth - 1} days × ${daysInMonth}`;
+      $("#forecast-note").textContent =
+        dayOfMonth > 1
+          ? `Daily average of the first ${dayOfMonth - 1} days × ${daysInMonth}`
+          : "Run rate of the month so far";
     } else {
       $("#forecast-value").textContent = "–";
       $("#forecast-note").textContent = "Available from the 2nd of the month";
@@ -207,7 +231,7 @@
   }
 
   function projectsBlock(p, mStart, today) {
-    const rows = dailyIn(p, mStart, today);
+    const rows = currentRows(p, mStart, today);
     const total = sum(rows);
     const projects = [...groupBy(rows, "project")]
       .map(([name, prow]) => ({ name, total: sum(prow), rows: prow }))
@@ -243,8 +267,6 @@
   function renderCards() {
     const today = todayStr();
     const mStart = monthStart(today);
-    const dayOfMonth = Number(today.slice(8, 10));
-    const daysInMonth = Number(monthEnd(today).slice(8, 10));
     const html = state.data.providers
       .filter((p) => p.status !== "not_connected")
       .map((p) => {
@@ -254,10 +276,9 @@
           if (p.status === "pending")
             body += `<p class="alert alert-pending">${esc(p.message || "Waiting for the first refresh.")}</p>`;
           if (hasData(p)) {
-            const rows = dailyIn(p, mStart, today);
+            const rows = currentRows(p, mStart, today);
             const mtd = sum(rows);
-            const done = sum(rows.filter((r) => r.date < today));
-            const forecast = dayOfMonth > 1 ? (done / (dayOfMonth - 1)) * daysInMonth : null;
+            const forecast = forecastOf(rows, today);
             const otherBasis = sum(rows, (r) => (state.basis === "net" ? r.gross : r.net));
             const sub = [];
             if (forecast != null) sub.push(`forecast ${money(forecast)}`);
@@ -336,10 +357,26 @@
     return out;
   }
 
+  /** Providers that can be shown at this granularity: monthly-only ones only by month. */
+  function chartProviders(range) {
+    return withData().filter((p) => range.gran === "month" || !p.monthlyOnly);
+  }
+  function monthlyOnlyNote(range) {
+    const left =
+      range.gran === "day"
+        ? withData()
+            .filter((p) => p.monthlyOnly)
+            .map((p) => p.name)
+        : [];
+    return left.length
+      ? `${left.join(" and ")} ${left.length > 1 ? "report" : "reports"} whole months only. Pick a 12-month range to include ${left.length > 1 ? "them" : "it"}.`
+      : "";
+  }
+
   /** Matrix of values: series (providers) × buckets. */
   function matrix(range) {
     const keys = buckets(range);
-    const providers = withData();
+    const providers = chartProviders(range);
     const series = providers.map((p) => {
       const values = keys.map((k) => (range.gran === "month" ? sum(monthRows(p, k)) : 0));
       if (range.gran === "day") {
@@ -397,7 +434,7 @@
 
     $("#range-total").textContent = money(grand);
     $("#range-caption").textContent =
-      `${range.label}, ${state.basis === "net" ? "after" : "before"} credits. ${coverageNote(range)}`;
+      `${range.label}, ${state.basis === "net" ? "after" : "before"} credits. ${coverageNote(range)} ${monthlyOnlyNote(range)}`.trim();
     $("#legend").innerHTML = m.series
       .map(
         (s) =>
@@ -560,7 +597,7 @@
 
   function renderProjects() {
     const range = currentRange();
-    const providers = withData();
+    const providers = chartProviders(range);
     $("#projects-caption").textContent = `${range.label}, ${state.basis === "net" ? "after" : "before"} credits`;
     if (!providers.length) {
       $("#projects-table").innerHTML = '<p class="empty-note">Connect a provider to see costs per project.</p>';
@@ -666,29 +703,39 @@
     }
   }
 
+  async function postRefresh(body) {
+    const res = await fetch("/api/refresh", {
+      method: "POST",
+      headers: { "X-Requested-With": "ccm", "Content-Type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify(body),
+    });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok && res.status !== 429) throw new Error(out.error || `HTTP ${res.status}`);
+    return { status: res.status, body: out };
+  }
+
+  // One request per provider: each runs in its own Worker invocation (see handleRefresh).
   async function refresh() {
     const btn = $("#refresh");
     btn.disabled = true;
     btn.textContent = "Refreshing…";
-    status("Fetching the latest costs from each provider…");
     try {
-      const res = await fetch("/api/refresh", {
-        method: "POST",
-        headers: { "X-Requested-With": "ccm" },
-        credentials: "same-origin",
-      });
-      const body = await res.json().catch(() => ({}));
-      if (res.status === 429) {
-        status(body.error || "Refreshed a few minutes ago. Try again later.");
-      } else if (!res.ok) {
-        throw new Error(body.error || `HTTP ${res.status}`);
-      } else {
-        state.data = { ...state.data, ...body };
-        assignSlots();
-        renderAll();
-        const failed = body.providers.filter((p) => p.status === "error").map((p) => p.name);
-        status(failed.length ? `Refreshed. Failed: ${failed.join(", ")}.` : "Refreshed just now.", failed.length > 0);
+      const { body } = await postRefresh({});
+      const ids = body.ids || [];
+      if (!ids.length) {
+        status("Everything was refreshed in the last few minutes. AWS and Azure refresh at most every 11 hours.");
+        return;
       }
+      const names = new Map(state.data.providers.map((p) => [p.id, p.name]));
+      const failed = [];
+      for (let i = 0; i < ids.length; i++) {
+        status(`Refreshing ${names.get(ids[i]) || ids[i]} (${i + 1} of ${ids.length})…`);
+        const r = await postRefresh({ id: ids[i] });
+        if (r.body.status === "error") failed.push(names.get(ids[i]) || ids[i]);
+      }
+      await load();
+      status(failed.length ? `Refreshed. Failed: ${failed.join(", ")}.` : "Refreshed just now.", failed.length > 0);
     } catch (err) {
       status(`Refresh failed (${err.message}).`, true);
     } finally {

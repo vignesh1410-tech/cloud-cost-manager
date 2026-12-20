@@ -9,14 +9,10 @@ import {
 import { loginPage, setupPage } from "./pages";
 import { PROVIDERS } from "./providers";
 import { isConfigured, isEnabled, readSettings, secretValue, setProviderEnabled } from "./settings";
-import { readAll, readSnapshot, refreshProvider, refreshWhere } from "./store";
+import { dueProviders, readAll, readSnapshot, refreshProvider } from "./store";
 
 /** Files that carry no cost data and are needed by the sign-in page. */
 const PUBLIC_ASSETS = new Set(["/styles.css", "/theme.js", "/favicon.svg"]);
-/** Manual refresh is limited to one every 5 minutes. */
-const REFRESH_COOLDOWN_SECONDS = 300;
-/** AWS is refreshed by a manual refresh only when its data is older than this (each call costs money). */
-const AWS_MANUAL_MIN_AGE_MS = 11 * 3600_000;
 
 const SECURITY_HEADERS: Record<string, string> = {
   "Content-Security-Policy":
@@ -71,23 +67,26 @@ async function handleLogin(request: Request, env: Env): Promise<Response> {
   return redirect("/", { "Set-Cookie": await createSessionCookie(env) });
 }
 
+/**
+ * Manual refresh, one provider per request. POST {} returns the providers that may be fetched
+ * now; the page then POSTs {id} for each in turn. One provider per request keeps every
+ * invocation under the Free plan's limit of 50 outgoing requests.
+ */
 async function handleRefresh(request: Request, env: Env): Promise<Response> {
   // Custom header: a cross-site form cannot set it, so this blocks CSRF.
   if (request.headers.get("X-Requested-With") !== "ccm") return json({ error: "Bad request" }, 400);
-  const last = Number((await env.CACHE.get("refresh:last")) ?? "0");
-  const now = Date.now();
-  if (now - last < REFRESH_COOLDOWN_SECONDS * 1000) {
-    return json({ error: "Refreshed less than 5 minutes ago.", retryAfter: REFRESH_COOLDOWN_SECONDS }, 429);
+  let body: { id?: unknown } = {};
+  try {
+    body = await request.json();
+  } catch {
+    /* empty body: list mode */
   }
-  await env.CACHE.put("refresh:last", String(now), { expirationTtl: REFRESH_COOLDOWN_SECONDS });
-
-  const aws = PROVIDERS.find((p) => p.id === "aws");
-  const awsSnap = aws ? await readSnapshot(env, aws) : null;
-  const awsStale =
-    !awsSnap || awsSnap.status !== "ok" || now - new Date(awsSnap.fetchedAt).getTime() > AWS_MANUAL_MIN_AGE_MS;
-
-  await refreshWhere(env, (p) => p.schedule === "frequent" || (p.schedule === "aws" && awsStale));
-  return json({ providers: await readAll(env), generatedAt: new Date().toISOString() });
+  const due = await dueProviders(env, "manual");
+  if (body.id === undefined) return json({ ids: due.map((p) => p.id) });
+  const p = due.find((x) => x.id === body.id);
+  if (!p) return json({ error: "Refreshed recently. Try again later." }, 429);
+  const snap = await refreshProvider(env, p);
+  return json({ id: p.id, status: snap.status });
 }
 
 async function settingsList(env: Env) {
@@ -178,30 +177,14 @@ export default {
   },
 
   async scheduled(controller, env, ctx): Promise<void> {
-    const awsRun = controller.cron === env.AWS_CRON;
-    // Bootstrap: a paid provider that has never been fetched (new deploy or new secrets)
-    // also runs on the frequent cron once, so the dashboard does not wait up to 12 hours.
-    const settings = await readSettings(env);
-    const neverFetched = new Set<string>();
-    if (!awsRun) {
-      const paid = PROVIDERS.filter((x) => x.schedule === "aws" && isEnabled(settings, x) && isConfigured(env, x));
-      for (const p of paid) {
-        const snap = await readSnapshot(env, p);
-        if (!snap || snap.status === "not_connected") neverFetched.add(p.id);
-      }
-    }
+    // The cron runs every 10 minutes and refreshes the one provider that has waited longest,
+    // if any is due. See dueProviders for the intervals and the reason for one per run.
+    const [next] = await dueProviders(env, "cron");
+    if (!next) return;
     ctx.waitUntil(
-      refreshWhere(
-        env,
-        (p) => (awsRun ? p.schedule === "aws" : p.schedule === "frequent" || neverFetched.has(p.id)),
-        settings,
-      ).then((snaps) => {
+      refreshProvider(env, next).then((snap) => {
         console.log(
-          JSON.stringify({
-            msg: "scheduled refresh",
-            cron: controller.cron,
-            result: snaps.map((s) => [s.id, s.status]),
-          }),
+          JSON.stringify({ msg: "scheduled refresh", cron: controller.cron, provider: snap.id, status: snap.status }),
         );
       }),
     );

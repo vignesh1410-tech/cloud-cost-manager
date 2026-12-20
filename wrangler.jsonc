@@ -17,14 +17,14 @@
   "kv_namespaces": [{ "binding": "CACHE", "id": "833d462b8ebd46789fc8cc16bca1e64a" }],
 
   "triggers": {
-    // Free APIs (Claude, Gemini, ElevenLabs): every 3 hours.
-    // AWS Cost Explorer ($0.01 per request): twice a day.
-    "crons": ["0 */3 * * *", "30 5,17 * * *"]
+    // Every 10 minutes the Worker refreshes the one provider that has waited longest, if any is due:
+    // most providers every 3 hours, AWS Cost Explorer ($0.01 per request) and Azure every 12 hours.
+    // Runs with nothing due read KV only and make no provider calls.
+    "crons": ["*/10 * * * *"]
   },
 
   // Non-secret settings. Secrets are set with `wrangler secret put` (see README).
   "vars": {
-    "AWS_CRON": "30 5,17 * * *",
     "AWS_PROJECT_TAG": "Project",
     "AWS_DAILY_DAYS": "92",
     "HISTORY_DAYS": "365"

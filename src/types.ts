@@ -28,13 +28,18 @@ export interface ProviderSnapshot {
   category?: ProviderCategory;
   status: ProviderStatus;
   message?: string;
+  /** Time of the last successful fetch (or of the first failed one, when none succeeded). */
   fetchedAt: string;
+  /** Time of the last fetch attempt, successful or not. Drives the refresh schedule. */
+  attemptedAt?: string;
   currency: "USD";
   /** Daily rows; the first day they cover is `dailyFrom`. */
   daily: CostRow[];
   dailyFrom?: string;
   /** Optional monthly rows, for history older than the daily rows. */
   monthly?: CostRow[];
+  /** True when the provider reports only whole months (no daily rows). */
+  monthlyOnly?: boolean;
   /** Plain statements about what the numbers include and leave out. */
   notes: string[];
   setup: SetupInfo;
@@ -47,6 +52,7 @@ export interface ProviderResult {
   daily: CostRow[];
   dailyFrom?: string;
   monthly?: CostRow[];
+  monthlyOnly?: boolean;
   notes?: string[];
   extra?: Record<string, unknown>;
 }
@@ -57,8 +63,11 @@ export interface Provider {
   id: string;
   name: string;
   category: ProviderCategory;
-  /** "aws" runs on the AWS cron only (paid API); "frequent" runs on every cron. */
-  schedule: "aws" | "frequent";
+  /**
+   * "twice_daily": refreshed every 12 hours (paid or tightly rate-limited APIs such as AWS Cost
+   * Explorer and Azure Cost Management). "frequent": refreshed every 3 hours.
+   */
+  schedule: "twice_daily" | "frequent";
   setup: SetupInfo;
   /** Static notes, shown even before the provider is connected. */
   notes: string[];
