@@ -65,7 +65,8 @@ window.ccmHistory = (function () {
     })();
     const out = providers.map((p) => {
       const live = (p.status === "ok" || p.status === "error") && (p.daily.length || (p.monthly || []).length);
-      if (!live) return p;
+      // Subscriptions are rebuilt from the list in Settings every time, so they need no history.
+      if (!live || p.id === "subscriptions") return p;
       const h = store.p[p.id] || { n: p.name, d: {}, m: {} };
       h.n = p.name;
 

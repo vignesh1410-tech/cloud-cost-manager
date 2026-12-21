@@ -73,6 +73,26 @@
           <p class="status-line" id="shared-status" role="status" aria-live="polite"></p>
         </form>
       </section>
+      <section class="shared" id="subscriptions" aria-labelledby="subs-title">
+        <div class="settings-head">
+          <div>
+            <h2 id="subs-title">Subscriptions</h2>
+            <p class="muted">
+              Add fixed costs that no provider reports, such as a developer membership, a domain or a monthly plan. The
+              dashboard counts each one from its start date, under the project you choose. A yearly price is spread
+              evenly over its 12 months.
+            </p>
+          </div>
+        </div>
+        <form id="subs-form" novalidate>
+          <ol class="rules" id="subs"></ol>
+          <div class="rules-actions">
+            <button type="button" class="btn btn-quiet" id="add-sub">Add a subscription</button>
+            <button type="submit" class="btn btn-primary" id="save-subs">Save subscriptions</button>
+          </div>
+          <p class="status-line" id="subs-status" role="status" aria-live="polite"></p>
+        </form>
+      </section>
       <section class="shared" id="history" aria-labelledby="history-title">
         <div class="settings-head">
           <div>

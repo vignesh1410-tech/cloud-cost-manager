@@ -26,6 +26,7 @@ import {
 } from "./oauth";
 import { isEnabled, keyConfigured, readSettings, secretValue, setProviderEnabled } from "./settings";
 import { deleteSnapshot, dueProviders, isConfigured, readAll, readSnapshot, refreshProvider } from "./store";
+import { readSubscriptions, validateSubscriptions, writeSubscriptions } from "./subscriptions";
 
 /** Files that carry no cost data and are needed by the sign-in page. */
 const PUBLIC_ASSETS = new Set(["/styles.css", "/theme.js", "/favicon.svg"]);
@@ -209,6 +210,20 @@ async function handleAllocationUpdate(request: Request, env: Env): Promise<Respo
   return json(await writeAllocation(env, rules));
 }
 
+async function handleSubscriptionsUpdate(request: Request, env: Env): Promise<Response> {
+  if (request.headers.get("X-Requested-With") !== "ccm") return json({ error: "Bad request" }, 400);
+  if (Number(request.headers.get("Content-Length") ?? "0") > 32_000) return json({ error: "Too large" }, 413);
+  let body: { items?: unknown };
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: "Invalid JSON" }, 400);
+  }
+  const items = validateSubscriptions(body.items);
+  if (typeof items === "string") return json({ error: items.charAt(0).toUpperCase() + items.slice(1) + "." }, 400);
+  return json(await writeSubscriptions(env, items));
+}
+
 /** Same-site page that moves on to Settings, so the Strict session cookie is sent again. */
 function backToSettings(message: string, ok: boolean): Response {
   const target = `/settings?signin=${ok ? "ok" : "error"}#providers`;
@@ -299,6 +314,8 @@ export default {
     if (path === "/api/settings" && request.method === "POST") return handleSettingsUpdate(request, env, ctx);
     if (path === "/api/allocation" && request.method === "GET") return json(await readAllocation(env));
     if (path === "/api/allocation" && request.method === "POST") return handleAllocationUpdate(request, env);
+    if (path === "/api/subscriptions" && request.method === "GET") return json(await readSubscriptions(env));
+    if (path === "/api/subscriptions" && request.method === "POST") return handleSubscriptionsUpdate(request, env);
     if (path.startsWith("/api/")) return json({ error: "Not found" }, 404);
 
     const asset = await env.ASSETS.fetch(request);

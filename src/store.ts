@@ -1,6 +1,7 @@
 import { PROVIDERS } from "./providers";
 import { connectedGroups, type OAuthGroup } from "./oauth";
 import { isEnabled, keyConfigured, readSettings, type Settings } from "./settings";
+import { readSubscriptions, subscriptionSnapshot } from "./subscriptions";
 import type { Provider, ProviderSnapshot } from "./types";
 import { makeProjectMapper } from "./util";
 
@@ -111,11 +112,12 @@ export async function dueProviders(
     .map(({ p }) => p);
 }
 
-/** Snapshots of every switched-on provider, for the dashboard. */
+/** Snapshots of every switched-on provider, plus the typed-in subscriptions, for the dashboard. */
 export async function readAll(env: Env, settings?: Settings): Promise<ProviderSnapshot[]> {
   const s = settings ?? (await readSettings(env));
-  const groups = await connectedGroups(env);
-  return Promise.all(
+  const [groups, subs] = await Promise.all([connectedGroups(env), readSubscriptions(env)]);
+  const manual = subscriptionSnapshot(subs, new Date(), makeProjectMapper(env.PROJECT_ALIASES));
+  const providers = await Promise.all(
     PROVIDERS.filter((p) => isEnabled(s, p)).map(async (p): Promise<ProviderSnapshot> => {
       if (!(await isConfigured(env, p, groups))) {
         return { ...baseSnapshot(p), status: "not_connected", fetchedAt: new Date(0).toISOString() };
@@ -132,4 +134,5 @@ export async function readAll(env: Env, settings?: Settings): Promise<ProviderSn
       return { ...snap, name: p.name, category: p.category, setup: p.setup };
     }),
   );
+  return manual ? [...providers, manual] : providers;
 }

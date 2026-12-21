@@ -1338,6 +1338,54 @@ a.btn {
   margin-top: var(--sp-4);
 }
 
+/* ---------- subscriptions (settings) ---------- */
+
+.sub-line {
+  display: grid;
+  grid-template-columns: minmax(10em, 2fr) minmax(9em, 2fr) 7.5em 8em 10em 10em auto;
+  align-items: end;
+  gap: var(--sp-2) var(--sp-3);
+  font-size: var(--fs-sm);
+}
+.sub-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+.sub-field label {
+  color: var(--text-2);
+}
+.sub-field input,
+.sub-field select {
+  width: 100%;
+}
+.sub-field .money-in {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  color: var(--text-2);
+}
+.sub-field .money-in input {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.sub-cost {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 1080px) {
+  .sub-line {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sub-line .rule-remove {
+    grid-column: 1 / -1;
+    justify-self: end;
+    margin-left: 0;
+  }
+}
+
 /* ---------- sign-in (settings) ---------- */
 
 .signin {

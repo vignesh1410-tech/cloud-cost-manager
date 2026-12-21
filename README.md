@@ -272,6 +272,14 @@ keys to a project, set the optional `PROJECT_ALIASES` secret to a JSON object:
 npx wrangler secret put PROJECT_ALIASES   # {"my-gcp-project-123": "Penalty Pro", "ri-prod": "Race Insight"}
 ```
 
+### Subscriptions with no billing API
+
+Some costs have no API to read: a developer membership, a domain, a fixed monthly plan. Add them on
+Settings › Subscriptions with a name, a project, a price in USD, per month or per year, and a start date
+(and an end date once cancelled). They show as the "Subscriptions" provider on the dashboard, the Projects
+page and the MCP tools. A yearly price is spread evenly over its 12 months. The list is stored in Workers
+KV (`settings:subscriptions`), like the shared-cost rules; it is never part of the repo.
+
 ## Sign in instead of a key
 
 GitHub, Azure, Google Cloud (and Gemini API, through the same export), DigitalOcean and Linode can be connected
@@ -333,6 +341,12 @@ cp .dev.vars.example .dev.vars   # fill in a local password and session secret
 npx wrangler dev
 ```
 
+Run the type check and the unit tests before pushing:
+
+```sh
+npm run check
+```
+
 Local KV starts empty. To test the scheduled refresh locally, run `npx wrangler dev --test-scheduled`
 and open `http://localhost:8787/__scheduled?cron=*/10+*+*+*+*` (needs provider secrets in `.dev.vars`).
 
@@ -357,8 +371,10 @@ src/guides.ts            connection steps and billing-API cost per provider (Gui
 src/mcp.ts               read-only MCP server at /mcp
 src/oauth.ts             "Sign in with <provider>": OAuth flow, encrypted token storage, refresh
 src/settings.ts          provider on/off switches (KV), secret checks
+src/subscriptions.ts     typed-in subscriptions (KV) and their cost rows
 src/providers/*.ts       one module per provider
 public/                  dashboard, projects, guide and settings pages (HTML, CSS, JS; no build step)
 public/history.js        history kept in the browser's localStorage
+test/*.test.ts           unit tests (node --test)
 wrangler.jsonc           Worker, KV, cron and asset config
 ```

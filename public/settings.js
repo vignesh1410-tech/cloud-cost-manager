@@ -3,7 +3,7 @@
 
 (function () {
   const $ = (sel) => document.querySelector(sel);
-  const state = { data: null, filter: "all", open: new Set(), rules: [], projects: [], dirty: false };
+  const state = { data: null, filter: "all", open: new Set(), rules: [], projects: [], dirty: false, subs: [] };
 
   const CATEGORIES = [
     ["cloud", "Cloud"],
@@ -361,6 +361,126 @@
     }
   }
 
+  // ---------- subscriptions ----------
+
+  const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+  const todayIso = () => new Date().toISOString().slice(0, 10);
+
+  function subsStatus(msg, isError) {
+    const el = $("#subs-status");
+    el.textContent = msg || "";
+    el.classList.toggle("is-error", Boolean(isError));
+  }
+
+  function subCost(s) {
+    const n = Number(s.amount);
+    if (!(n > 0)) return "";
+    return s.period === "year" ? `${usd.format(n / 12)} a month` : `${usd.format(n * 12)} a year`;
+  }
+
+  function renderSubs() {
+    if (!state.subs.length) {
+      $("#subs").innerHTML =
+        '<li class="rules-empty muted">No subscriptions. Add the fixed costs that have no billing API.</li>';
+      return;
+    }
+    $("#subs").innerHTML = state.subs
+      .map((s, i) => {
+        const n = i + 1;
+        const field = (id, label, input) =>
+          `<div class="sub-field"><label for="${id}-${i}">${label}</label>${input}</div>`;
+        return `<li class="rule">
+          <div class="sub-line">
+            ${field("sn", "Name", `<input id="sn-${i}" value="${esc(s.name)}" data-sub="${i}" data-field="name" maxlength="60" placeholder="Apple Developer" autocomplete="off" />`)}
+            ${field("sp", "Project", `<input id="sp-${i}" list="project-names" value="${esc(s.project)}" data-sub="${i}" data-field="project" maxlength="100" placeholder="Unassigned" autocomplete="off" />`)}
+            ${field("sa", "Price (USD)", `<span class="money-in">$<input id="sa-${i}" type="number" inputmode="decimal" min="0" step="any" value="${esc(s.amount)}" data-sub="${i}" data-field="amount" /></span>`)}
+            ${field(
+              "sr",
+              "Billed",
+              `<select id="sr-${i}" data-sub="${i}" data-field="period">
+                <option value="month"${s.period === "month" ? " selected" : ""}>per month</option>
+                <option value="year"${s.period === "year" ? " selected" : ""}>per year</option>
+              </select>`,
+            )}
+            ${field("ss", "Starts", `<input id="ss-${i}" type="date" value="${esc(s.since)}" data-sub="${i}" data-field="since" />`)}
+            ${field("su", "Ends (optional)", `<input id="su-${i}" type="date" value="${esc(s.until)}" data-sub="${i}" data-field="until" />`)}
+            <button type="button" class="btn btn-quiet rule-remove" data-remove-sub="${i}" aria-label="Remove subscription ${n}${s.name ? ` (${esc(s.name)})` : ""}">Remove</button>
+          </div>
+          <p class="sub-cost" id="sc-${i}">${subCost(s)}</p>
+        </li>`;
+      })
+      .join("");
+  }
+
+  function subsFromStored(items) {
+    return items.map((s) => ({
+      name: s.name,
+      project: s.project || "",
+      amount: String(s.amount),
+      period: s.period,
+      since: s.since,
+      until: s.until || "",
+    }));
+  }
+
+  async function loadSubs() {
+    try {
+      const res = await fetch("/api/subscriptions", { credentials: "same-origin" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      state.subs = subsFromStored((await res.json()).items || []);
+      renderSubs();
+    } catch (err) {
+      subsStatus(`Could not load the subscriptions (${err.message}).`, true);
+    }
+  }
+
+  async function saveSubs(e) {
+    e.preventDefault();
+    const btn = $("#save-subs");
+    btn.disabled = true;
+    try {
+      const items = state.subs.map((s) => ({
+        name: s.name.trim(),
+        project: s.project.trim(),
+        amount: Number(s.amount),
+        period: s.period,
+        since: s.since,
+        until: s.until || undefined,
+      }));
+      const res = await fetch("/api/subscriptions", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-Requested-With": "ccm" },
+        body: JSON.stringify({ items }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      state.subs = subsFromStored(body.items);
+      state.dirty = false;
+      renderSubs();
+      const n = body.items.length;
+      subsStatus(
+        n
+          ? `Saved ${n} ${n === 1 ? "subscription" : "subscriptions"}. The dashboard and Projects page now include them.`
+          : "Saved. No subscriptions are counted.",
+      );
+    } catch (err) {
+      subsStatus(`Not saved: ${err.message}`, true);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function onSubInput(e) {
+    const el = e.target;
+    if (!el.dataset || el.dataset.sub === undefined) return;
+    const i = Number(el.dataset.sub);
+    state.subs[i][el.dataset.field] = el.value;
+    state.dirty = true;
+    const cost = document.getElementById(`sc-${i}`);
+    if (cost) cost.textContent = subCost(state.subs[i]);
+  }
+
   // ---------- history in this browser ----------
 
   function renderHistory() {
@@ -417,6 +537,18 @@
         state.rules[i].targets.splice(j, 1);
         renderRules();
       }
+      if (e.target.closest("#add-sub")) {
+        state.subs.push({ name: "", project: "", amount: "", period: "month", since: todayIso(), until: "" });
+        renderSubs();
+        document.getElementById(`sn-${state.subs.length - 1}`).focus();
+      }
+      const rs = e.target.closest("[data-remove-sub]");
+      if (rs) {
+        state.subs.splice(Number(rs.dataset.removeSub), 1);
+        state.dirty = true;
+        renderSubs();
+        $("#add-sub").focus();
+      }
       const f = e.target.closest("[data-filter]");
       if (f) {
         state.filter = f.dataset.filter;
@@ -468,11 +600,15 @@
     $("#shared-form").addEventListener("input", onRuleInput);
     $("#shared-form").addEventListener("change", onRuleInput);
     $("#shared-form").addEventListener("submit", saveRules);
+    $("#subs-form").addEventListener("input", onSubInput);
+    $("#subs-form").addEventListener("change", onSubInput);
+    $("#subs-form").addEventListener("submit", saveSubs);
     window.addEventListener("beforeunload", (e) => {
       if (state.dirty) e.preventDefault();
     });
     applyThemeLabel();
     load().then(loadShared);
+    loadSubs();
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

@@ -340,6 +340,7 @@
     '<svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
   function badge(p) {
+    if (p.extra && p.extra.manual) return '<span class="badge">Typed in</span>';
     if (p.status === "ok") return '<span class="badge badge-ok">Live</span>';
     if (p.status === "error") return '<span class="badge badge-error">Refresh failed</span>';
     if (p.status === "pending") return '<span class="badge badge-pending">Waiting for data</span>';
@@ -428,7 +429,11 @@
         }
         const notes = (p.notes || []).map((n) => `<li>${esc(n)}</li>`).join("");
         const updated =
-          (p.status === "not_connected" ? "" : `Updated ${ago(p.fetchedAt)}. `) +
+          (p.status === "not_connected"
+            ? ""
+            : p.extra && p.extra.manual
+              ? `Edited ${ago(p.extra.editedAt)} in Settings. `
+              : `Updated ${ago(p.fetchedAt)}. `) +
           (p.fromHistory ? `Days before ${fmtDay(p.fromHistory.until)} come from this browser's history. ` : "");
         return `<article class="card" style="--series:${seriesVar(p.id)}" aria-labelledby="card-${esc(p.id)}">
           <div class="card-head"><span class="swatch" aria-hidden="true"></span><h3 id="card-${esc(p.id)}">${esc(p.name)}</h3>${badge(p)}</div>
